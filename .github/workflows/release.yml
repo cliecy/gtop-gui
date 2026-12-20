@@ -5,6 +5,13 @@ on:
     branches: [main]
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - 'VERSION'
+      - 'scripts/build-app.sh'
+      - 'scripts/build-dmg.sh'
+      - 'scripts/check-dmg-version.sh'
+      - '.github/workflows/release.yml'
 
 permissions:
   contents: write
@@ -17,8 +24,25 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: Determine version
+        id: version
+        run: |
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" != "$FILE_VERSION" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match VERSION file ($FILE_VERSION). Bump VERSION in a release PR before tagging."
+              exit 1
+            fi
+          else
+            VERSION="$FILE_VERSION"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION"
       - name: Build DMG
-        run: ./scripts/build-dmg.sh "${GITHUB_REF_NAME#v}"
+        run: ./scripts/build-dmg.sh "${{ steps.version.outputs.version }}"
+      - name: Check app version in DMG
+        run: ./scripts/check-dmg-version.sh "dist/GTop-${{ steps.version.outputs.version }}.dmg" "${{ steps.version.outputs.version }}"
       - name: Upload DMG as artifact
         uses: actions/upload-artifact@v4
         with:
