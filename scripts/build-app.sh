@@ -17,8 +17,17 @@ if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
     echo "Error: version '$APP_VERSION' must look like X.Y or X.Y.Z (digits only)" >&2
     exit 1
 fi
-# CFBundleVersion follows the version too, so it always increases with each release.
-BUILD_NUMBER="$APP_VERSION"
+# CFBundleVersion is an integer derived from the version: major*10000 + minor*100 + patch
+# (1.1.2 -> 10102). It must stay a plain integer that grows with every release: v1.1.1 and
+# earlier shipped 1 and 2, and macOS compares CFBundleVersion numerically per component,
+# so a dotted "1.1.2" would sort below "2". Minor and patch must therefore stay below 100.
+IFS=. read -r V_MAJOR V_MINOR V_PATCH <<< "$APP_VERSION"
+V_PATCH="${V_PATCH:-0}"
+if (( 10#$V_MINOR > 99 || 10#$V_PATCH > 99 )); then
+    echo "Error: minor and patch must be at most 99 (got $APP_VERSION)" >&2
+    exit 1
+fi
+BUILD_NUMBER=$(( 10#$V_MAJOR * 10000 + 10#$V_MINOR * 100 + 10#$V_PATCH ))
 
 # Prefer CommandLineTools MacOSX26 SDK when Xcode license isn't accepted, since macOS 27
 # SwiftUI macros require full Xcode plugins while MacOSX26 SDK compiles natively with CLT.

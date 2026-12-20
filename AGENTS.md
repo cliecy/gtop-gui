@@ -31,7 +31,7 @@ The owner's standing instructions are:
 | `VERSION` | The current version (`X.Y.Z`), the single source for local builds. |
 | `scripts/build-app.sh` | Builds the release binary and assembles `dist/GTop.app`. It writes `Info.plist` inline with the version from its first argument (or `VERSION`), generates the icon and ad-hoc signs the bundle. |
 | `scripts/build-dmg.sh` | Runs `build-app.sh` with the same version, then packs `dist/GTop-<version>.dmg` with an `/Applications` alias. The version is its first argument (`1.2.0` or `v1.2.0`), else `VERSION`. |
-| `scripts/check-dmg-version.sh` | Mounts a DMG read-only and fails unless the app's `CFBundleShortVersionString` and `CFBundleVersion` equal the expected version. |
+| `scripts/check-dmg-version.sh` | Mounts a DMG read-only and fails unless the app's `CFBundleShortVersionString` equals the expected version and `CFBundleVersion` equals the build number derived from it. |
 | `scripts/generate-icon.swift` | Draws `AppIcon.icns`. Called by `build-app.sh`. |
 | `scripts/test.sh` | Runs the tests and works around a Command Line Tools-only setup (see below). |
 | `.github/workflows/ci.yml` | `swift build` and `swift test` on `macos-latest`, on pushes to `main` and on every pull request. |
@@ -70,11 +70,16 @@ Every PR needs `swift build` and `./scripts/test.sh` (or `swift test`) to pass l
 
 The version is written in these places, and all of them must agree:
 
-1. **The git tag** `vX.Y.Z`. On a tag, the release workflow passes `X.Y.Z` to `build-dmg.sh`, which names the DMG `GTop-X.Y.Z.dmg` and has `build-app.sh` write `X.Y.Z` into both `CFBundleShortVersionString` and `CFBundleVersion`. This is the version the app reports in Finder and About.
+1. **The git tag** `vX.Y.Z`. On a tag, the release workflow passes `X.Y.Z` to `build-dmg.sh`, which names the DMG `GTop-X.Y.Z.dmg` and has `build-app.sh` write `X.Y.Z` into `CFBundleShortVersionString` (the version the app reports in Finder and About) and the derived build number into `CFBundleVersion`.
 2. **[VERSION](VERSION)** at the repository root. Local builds and `main` builds use it when no version is passed. The release workflow fails a tag whose version differs from this file, so bump it before tagging.
 3. **[CHANGELOG.md](CHANGELOG.md)**: the version heading.
 
-Nothing in the scripts is hardcoded anymore; don't add a version number to them. `CFBundleVersion` equals the version (for example `1.2.0`), so it always increases with each release. Builds up to v1.1.1 used `1` and `2`.
+Nothing in the scripts is hardcoded anymore; don't add a version number to them.
+
+`CFBundleVersion` is a plain integer computed from the version: `major*10000 + minor*100 + patch` (`1.1.2` → `10102`, `1.2.0` → `10200`, `2.0` → `20000`). Releases up to v1.1.1 shipped `1` and `2`, and macOS compares `CFBundleVersion` numerically per dot-separated part. A dotted value like `1.1.2` would sort below `2`, so with an old and a new copy on the same Mac (for example a mounted DMG and an installed app) the system could treat the old one as newer. Keep it an integer:
+
+- Minor and patch must stay at most 99. `build-app.sh` refuses anything larger. Go to the next minor or major instead.
+- Never change the formula in a way that produces a smaller number than an earlier release. `scripts/check-dmg-version.sh` uses the same formula, so change both together, with the owner's agreement.
 
 `README.md` mentions feature versions in prose (for example "v1.1 新增"). Add such a note only for a new headline feature.
 
