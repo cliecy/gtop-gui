@@ -9,6 +9,26 @@ CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
+# Version: first argument (e.g. "1.2.0" or "v1.2.0"), else the VERSION file at the repo root.
+# The release workflow passes the tag, so the app always reports the tag's version.
+APP_VERSION="${1:-$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")}"
+APP_VERSION="${APP_VERSION#v}"
+if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "Error: version '$APP_VERSION' must look like X.Y or X.Y.Z (digits only)" >&2
+    exit 1
+fi
+# CFBundleVersion is an integer derived from the version: major*10000 + minor*100 + patch
+# (1.1.2 -> 10102). It must stay a plain integer that grows with every release: v1.1.1 and
+# earlier shipped 1 and 2, and macOS compares CFBundleVersion numerically per component,
+# so a dotted "1.1.2" would sort below "2". Minor and patch must therefore stay below 100.
+IFS=. read -r V_MAJOR V_MINOR V_PATCH <<< "$APP_VERSION"
+V_PATCH="${V_PATCH:-0}"
+if (( 10#$V_MINOR > 99 || 10#$V_PATCH > 99 )); then
+    echo "Error: minor and patch must be at most 99 (got $APP_VERSION)" >&2
+    exit 1
+fi
+BUILD_NUMBER=$(( 10#$V_MAJOR * 10000 + 10#$V_MINOR * 100 + 10#$V_PATCH ))
+
 # Prefer CommandLineTools MacOSX26 SDK when Xcode license isn't accepted, since macOS 27
 # SwiftUI macros require full Xcode plugins while MacOSX26 SDK compiles natively with CLT.
 if [[ -z "${DEVELOPER_DIR:-}" && -z "${SDKROOT:-}" ]]; then
@@ -46,7 +66,7 @@ chmod +x "$MACOS_DIR/$APP_NAME"
 # Generate App Icon (.icns)
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns"
 
-cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
+cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -68,9 +88,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -84,5 +104,5 @@ EOF
 # Ad-hoc sign so macOS runs smoothly locally
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
-echo "==> Done! App bundle created at: $APP_BUNDLE"
+echo "==> Done! App bundle (version $APP_VERSION) created at: $APP_BUNDLE"
 echo "    Launch with: open \"$APP_BUNDLE\""

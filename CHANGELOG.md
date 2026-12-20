@@ -7,6 +7,7 @@ All notable changes to GTop. The English part comes first, the Simplified Chines
 ### Internal
 
 - Added maintenance guide (AGENTS.md) and this changelog.
+- The app version in builds and DMGs now comes from the release tag (or the new `VERSION` file), and the release workflow fails if the app inside the DMG reports a different version. This fixes the 1.1.1 DMG reporting 1.1.0.
 
 ## 1.1.1 - 2026-11-27
 
@@ -19,7 +20,6 @@ No changes to the app itself.
 
 - The app inside the 1.1.1 DMG still reports version 1.1.0 in Finder and About. It is the same app as 1.1.0.
 - GTop is ad-hoc signed and not notarized. On first launch macOS may require **Open Anyway** under System Settings → Privacy & Security.
-- The `v2.0` tag and release point at the same commit as 1.1.1. They are not a separate version.
 
 ### Internal
 
@@ -48,7 +48,7 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 
 ### 内部
 
-- 新增维护指南（AGENTS.md）和本更新日志。
+- 构建和 DMG 中的 App 版本号改为取自发版 tag（或新增的 `VERSION` 文件），若 DMG 内 App 的版本与 tag 不一致，发版 workflow 会失败。修复了 1.1.1 DMG 显示为 1.1.0 的问题。
 
 ## 1.1.1 - 2026-11-27
 
@@ -61,7 +61,6 @@ App 本身没有改动。
 
 - 1.1.1 DMG 里的 App 在 Finder 和「关于」中显示的版本仍是 1.1.0，它和 1.1.0 是同一个 App。
 - GTop 只做了 ad-hoc 签名，没有公证。首次打开时，可能需要在「系统设置 → 隐私与安全性」里点「仍要打开」。
-- `v2.0` 标签和 Release 指向与 1.1.1 相同的提交，并不是一个独立版本。
 
 ### 内部
 
