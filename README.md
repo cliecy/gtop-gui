@@ -52,6 +52,10 @@ swift run GTop
 - `⌘P`：暂停 / 恢复自动轮询
 - `⌘,`：打开过滤规则、分组与偏好设置
 
+## 维护
+
+维护流程、发版步骤和 Issue/PR 处理规则见 [AGENTS.md](AGENTS.md)，版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 许可证
 
 [MIT](LICENSE)
