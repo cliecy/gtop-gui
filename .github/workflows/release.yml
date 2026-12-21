@@ -39,8 +39,17 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building version $VERSION"
+      - name: Import pinned macOS release identity
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        env:
+          MACOS_RELEASE_P12: ${{ secrets.MACOS_RELEASE_P12 }}
+          MACOS_RELEASE_PASSWORD: ${{ secrets.MACOS_RELEASE_PASSWORD }}
+        run: bash "$GITHUB_WORKSPACE/.github/import-macos-key.sh"
       - name: Build DMG
         run: ./scripts/build-dmg.sh "${{ steps.version.outputs.version }}"
+      - name: Remove temporary signing keychain
+        if: always() && env.RELEASE_KEYCHAIN != ''
+        run: security delete-keychain "$RELEASE_KEYCHAIN"
       - name: Check app version in DMG
         run: ./scripts/check-dmg-version.sh "dist/GTop-${{ steps.version.outputs.version }}.dmg" "${{ steps.version.outputs.version }}"
       - name: Upload DMG as artifact

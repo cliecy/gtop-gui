@@ -4,6 +4,8 @@ All notable changes to GTop. The English part comes first, the Simplified Chines
 
 ## Unreleased
 
+- macOS releases now use a consistent self-signed certificate across updates. Apple has not notarized the app. You may need to grant permissions again when upgrading from an earlier build.
+
 ### Internal
 
 - Added maintenance guide (AGENTS.md) and this changelog.
@@ -45,6 +47,8 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 # 更新日志（简体中文）
 
 ## 未发布
+
+- macOS 发行版开始使用固定自签证书，后续更新沿用同一签名。应用未经 Apple 公证，从旧版升级时可能需要重新授权。
 
 ### 内部
 

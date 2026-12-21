@@ -137,7 +137,7 @@ The existing GitHub releases only have generated "Full Changelog" links, so ther
 - 每条一个用户能感觉到的改动：对用户来说变了什么，而不是代码怎么改的。
 
 ## 升级注意事项
-- GTop 只做了 ad-hoc 签名，没有公证。首次打开新版本时，可能需要在「系统设置 → 隐私与安全性」里点「仍要打开」。
+- GTop 使用固定自签证书，没有公证。首次打开新版本时，可能需要在「系统设置 → 隐私与安全性」里点「仍要打开」。
 - 默认值、设置项、过滤规则或最低 macOS 版本的变化。没有就写「无」。
 
 ---
@@ -146,7 +146,7 @@ The existing GitHub releases only have generated "Full Changelog" links, so ther
 - One bullet per change a user can notice, saying what changed for them.
 
 ## Upgrade notes
-- GTop is ad-hoc signed and not notarized. On first launch of a new version macOS may require **Open Anyway** under System Settings → Privacy & Security.
+- GTop is self-signed and not notarized. On first launch of a new version macOS may require **Open Anyway** under System Settings → Privacy & Security.
 - Changed defaults, settings, filter rules or minimum macOS version. Write "None" if there are none.
 
 **Full Changelog**: https://github.com/cliecy/gtop-gui/compare/vPREV...vX.Y.Z
