@@ -4,8 +4,16 @@ All notable changes to GTop. The English part comes first, the Simplified Chines
 
 ## Unreleased
 
-- macOS releases now use a consistent self-signed certificate across updates. Apple has not notarized the app. You may need to grant permissions again when upgrading from an earlier build.
-- GTop now shows its real version in Finder and About. The app in the 1.1.1 DMG showed 1.1.0.
+## 1.1.2 - 2026-12-22
+
+Monitoring features and settings are the same as in 1.1.1.
+
+- Finder and About now show the correct GTop version. The app in the 1.1.1 DMG showed 1.1.0.
+- From this version on, every release is signed with the same self-signed certificate, which helps macOS recognize updates as the same app.
+
+### Upgrade notes
+
+- The signature differs from earlier versions, so macOS may ask again for permissions you had already granted.
 
 ### Internal
 
@@ -51,8 +59,16 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 
 ## 未发布
 
-- macOS 发行版开始使用固定自签证书，后续更新沿用同一签名。应用未经 Apple 公证，从旧版升级时可能需要重新授权。
-- GTop 在 Finder 和「关于」中显示的版本号现在与实际版本一致。1.1.1 DMG 里的 App 曾显示为 1.1.0。
+## 1.1.2 - 2026-12-22
+
+监控功能和设置与 1.1.1 相同。
+
+- Finder 和「关于」现在会显示正确的 GTop 版本号。1.1.1 DMG 里的 App 显示的是 1.1.0。
+- 从这个版本起，每次发版都使用同一个自签证书签名，有助于 macOS 把后续更新识别为同一个 App。
+
+### 升级注意事项
+
+- 签名与旧版本不同，macOS 可能会再次请求你之前已经授予的权限。
 
 ### 内部
 
