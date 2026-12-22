@@ -5,11 +5,14 @@ All notable changes to GTop. The English part comes first, the Simplified Chines
 ## Unreleased
 
 - macOS releases now use a consistent self-signed certificate across updates. Apple has not notarized the app. You may need to grant permissions again when upgrading from an earlier build.
+- GTop now shows its real version in Finder and About. The app in the 1.1.1 DMG showed 1.1.0.
 
 ### Internal
 
+- Merging a "Release X.Y.Z" pull request now publishes the release: GitHub Actions builds, signs and tags it and writes the notes from this changelog.
+- Every pull request is checked against the merge rules in AGENTS.md ("Merge checks").
 - Added maintenance guide (AGENTS.md) and this changelog.
-- The app version in builds and DMGs now comes from the release tag (or the new `VERSION` file), and the release workflow fails if the app inside the DMG reports a different version. This fixes the 1.1.1 DMG reporting 1.1.0.
+- The app version in builds and DMGs now comes from the release tag (or the new `VERSION` file), and the release workflow fails if the app inside the DMG reports a different version.
 
 ## 1.1.1 - 2026-11-27
 
@@ -49,10 +52,13 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 ## 未发布
 
 - macOS 发行版开始使用固定自签证书，后续更新沿用同一签名。应用未经 Apple 公证，从旧版升级时可能需要重新授权。
+- GTop 在 Finder 和「关于」中显示的版本号现在与实际版本一致。1.1.1 DMG 里的 App 曾显示为 1.1.0。
 
 ### 内部
 
-- 构建和 DMG 中的 App 版本号改为取自发版 tag（或新增的 `VERSION` 文件），若 DMG 内 App 的版本与 tag 不一致，发版 workflow 会失败。修复了 1.1.1 DMG 显示为 1.1.0 的问题。
+- 合并「Release X.Y.Z」PR 后会自动发版：GitHub Actions 负责构建、签名、打标签，并用本文件生成发布说明。
+- 每个 PR 都会按 AGENTS.md 的合并规则自动检查（「Merge checks」）。
+- 构建和 DMG 中的 App 版本号改为取自发版 tag（或新增的 `VERSION` 文件），若 DMG 内 App 的版本与 tag 不一致，发版 workflow 会失败。
 
 ## 1.1.1 - 2026-11-27
 
