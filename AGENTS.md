@@ -17,7 +17,8 @@ The owner's standing instructions are:
 - Never install, replace or delete anything in `/Applications`, and never quit an app the owner is running, including GTop.
 - Never read, edit or copy the owner's `~/.ssh/config`, SSH keys or GTop settings. Tests must use fixtures in `Tests/`.
 - Never delete, move or re-point an existing tag or GitHub release without the owner's agreement.
-- Never edit `.github/workflows/` or the release scripts (`scripts/build-app.sh`, `scripts/build-dmg.sh`, `scripts/check-dmg-version.sh`) as part of an unrelated change. Bumping `VERSION` in a release PR is the only routine edit.
+- Never edit `.github/` or the release scripts (`scripts/build-app.sh`, `scripts/build-dmg.sh`, `scripts/check-dmg-version.sh`, `scripts/prepare_release.py`, `scripts/release_check.py`, `scripts/pr_gate.py`, `scripts/pr_report.py`) as part of an unrelated change. Bumping `VERSION` in a release PR is the only routine edit.
+- Never push a `v*` tag or create, publish or edit a release by hand. The Release workflow does it (see "Releases", also for the one exception).
 - Never put personal information in commits, PRs, issues, release notes or docs: names, email addresses, local paths, machine names, hostnames from anyone's SSH config, internal addresses or cluster names.
 
 ## Project layout
@@ -28,14 +29,21 @@ The owner's standing instructions are:
 | `Sources/GTopCore/` | Library with all logic: SSH config parsing (`SSHConfigParser`), filter rules (`FilterRuleEngine`), the `ssh` subprocess wrapper (`SSHClient`), `nvidia-smi` and Slurm parsers, models, settings, demo data and the polling store (`ClusterMonitorStore`). |
 | `Sources/GTopApp/` | SwiftUI app target (product `GTop`): window views, components, menu bar (`StatusBarController`), theme. |
 | `Tests/GTopCoreTests/` | Swift Testing (`import Testing`) tests for `GTopCore` only. The app target has no tests. |
+| `Tests/test_release_tools.py` | Python tests for the release and review scripts. |
 | `VERSION` | The current version (`X.Y.Z`), the single source for local builds. |
 | `scripts/build-app.sh` | Builds the release binary and assembles `dist/GTop.app`. It writes `Info.plist` inline with the version from its first argument (or `VERSION`), generates the icon and ad-hoc signs the bundle. |
 | `scripts/build-dmg.sh` | Runs `build-app.sh` with the same version, then packs `dist/GTop-<version>.dmg` with an `/Applications` alias. The version is its first argument (`1.2.0` or `v1.2.0`), else `VERSION`. |
 | `scripts/check-dmg-version.sh` | Mounts a DMG read-only and fails unless the app's `CFBundleShortVersionString` equals the expected version and `CFBundleVersion` equals the build number derived from it. |
 | `scripts/generate-icon.swift` | Draws `AppIcon.icns`. Called by `build-app.sh`. |
+| `scripts/prepare_release.py` | Bumps `VERSION`, moves the CHANGELOG entries and prints release notes. Commands: `pending`, `version`, `prepare`, `notes`. |
+| `scripts/release_check.py` | Decides whether the Release workflow should release now. |
+| `scripts/pr_gate.py`, `scripts/pr_report.py` | The rules and the comment of the "Merge checks" job. |
 | `scripts/test.sh` | Runs the tests and works around a Command Line Tools-only setup (see below). |
-| `.github/workflows/ci.yml` | `swift build` and `swift test` on `macos-latest`, on pushes to `main` and on every pull request. |
-| `.github/workflows/release.yml` | Builds and version-checks the DMG on pushes to `main`, on `v*` tags, and on PRs that touch `VERSION`, the release scripts or this workflow; on tags it also publishes a GitHub release. |
+| `.github/workflows/ci.yml` | On every push to `main` and every pull request: `build-and-test` (`swift build`, `swift test`, builds and version-checks an ad-hoc signed DMG, on macOS) and `release-tools` (the Python tests, on Linux). |
+| `.github/workflows/pr-review.yml` | `Merge checks` on every pull request, see "Issues and pull requests". |
+| `.github/workflows/release.yml` | Publishes a release after CI passes on `main`, see "Releases". |
+| `.github/import-macos-key.sh`, `.github/macos-signing.md` | The pinned signing identity. |
+| `.github/MAINTAINERS` | GitHub logins whose PRs are not external. |
 | `dist/`, `.build/` | Build output, gitignored. |
 
 ## Build, test and lint
@@ -46,6 +54,7 @@ Run these from the repository root. All of them were run on macOS 27 with Xcode 
 swift build                          # debug build of GTopCore + GTop, about 15 s clean
 ./scripts/test.sh                    # 14 tests in 5 suites; same as `swift test` when Xcode is set up
 swift test                           # what CI runs
+python3 -B -m unittest discover -s Tests   # release and review scripts, under a second
 ./scripts/build-app.sh               # release build -> dist/GTop.app (ad-hoc signed), version from VERSION
 ./scripts/build-dmg.sh               # -> dist/GTop-<VERSION>.dmg; also rebuilds dist/GTop.app
 ./scripts/build-dmg.sh 9.9.9         # same with an explicit version -> dist/GTop-9.9.9.dmg
@@ -62,7 +71,7 @@ Notes:
 - The tests cover the parsers, the filter rules and `SSHClient` subprocess handling (one test runs a real subprocess with a timeout, about 1.3 s). They don't touch the network or any real SSH config.
 - **Lint:** there is no linter or formatter configured (no SwiftLint, no swift-format config) and CI doesn't lint. Keep the existing style of the file you edit and make sure `swift build` adds no new warnings.
 
-Every PR needs `swift build` and `./scripts/test.sh` (or `swift test`) to pass locally, and CI must be green. Changes to `scripts/build-app.sh`, `scripts/build-dmg.sh` or `Package.swift` also need `./scripts/build-dmg.sh 9.9.9 && ./scripts/check-dmg-version.sh dist/GTop-9.9.9.dmg 9.9.9` to pass. Add or update tests in `Tests/GTopCoreTests/` for any change to `GTopCore` parsing or rules.
+Every PR needs `swift build` and `./scripts/test.sh` (or `swift test`) to pass locally, and CI must be green. Changes to the Python scripts or the workflows need the Python tests and [actionlint](https://github.com/rhysd/actionlint) to pass. Changes to `scripts/build-app.sh`, `scripts/build-dmg.sh` or `Package.swift` also need `./scripts/build-dmg.sh 9.9.9 && ./scripts/check-dmg-version.sh dist/GTop-9.9.9.dmg 9.9.9` to pass. Add or update tests in `Tests/GTopCoreTests/` for any change to `GTopCore` parsing or rules.
 
 ## Releases
 
@@ -70,9 +79,11 @@ Every PR needs `swift build` and `./scripts/test.sh` (or `swift test`) to pass l
 
 The version is written in these places, and all of them must agree:
 
-1. **The git tag** `vX.Y.Z`. On a tag, the release workflow passes `X.Y.Z` to `build-dmg.sh`, which names the DMG `GTop-X.Y.Z.dmg` and has `build-app.sh` write `X.Y.Z` into `CFBundleShortVersionString` (the version the app reports in Finder and About) and the derived build number into `CFBundleVersion`.
-2. **[VERSION](VERSION)** at the repository root. Local builds and `main` builds use it when no version is passed. The release workflow fails a tag whose version differs from this file, so bump it before tagging.
-3. **[CHANGELOG.md](CHANGELOG.md)**: the version heading.
+1. **[VERSION](VERSION)** at the repository root, always `X.Y.Z`. `build-dmg.sh` names the DMG `GTop-X.Y.Z.dmg` after it and `build-app.sh` writes it into `CFBundleShortVersionString` (the version the app reports in Finder and About) and the derived build number into `CFBundleVersion`.
+2. **[CHANGELOG.md](CHANGELOG.md)**: the version heading, in both parts.
+3. **The git tag** `vX.Y.Z`, created by the Release workflow.
+
+`scripts/prepare_release.py prepare` updates the first two together.
 
 Nothing in the scripts is hardcoded anymore; don't add a version number to them.
 
@@ -98,69 +109,63 @@ Release a small version as soon as merged changes are worth one: a fix users wil
 
 ### How to release
 
-Releases are driven by tags. `.github/workflows/release.yml` runs on every push to `main`, on every `v*` tag, and on PRs that touch `VERSION`, the release scripts or the workflow. Each run works out the version (the tag without `v` on tags, and fails if that differs from `VERSION`; otherwise `VERSION`), runs `./scripts/build-dmg.sh <version>`, runs `./scripts/check-dmg-version.sh` on the result and fails if the app's version differs, and uploads the DMG as the `GTop-dmg` workflow artifact. On a tag it also runs `softprops/action-gh-release`, which creates the GitHub release for that tag, attaches `GTop-X.Y.Z.dmg`, and fills the body with GitHub's generated notes. With no PRs between tags, the generated notes are only a "Full Changelog" link, so you must replace them.
+Merging the release PR publishes the release. Nobody tags or edits notes by hand.
 
-1. **Release PR.** Branch from the latest `origin/main` (for example `release/vX.Y.Z`). In it:
-   - set `VERSION` to `X.Y.Z` (this also triggers the release workflow on the PR, which builds and checks `GTop-X.Y.Z.dmg`);
-   - in `CHANGELOG.md`, rename both `Unreleased` / `未发布` sections to `X.Y.Z - YYYY-MM-DD` and add new empty ones above them;
-   - run `swift build`, `./scripts/test.sh`, `./scripts/build-dmg.sh` and `./scripts/check-dmg-version.sh dist/GTop-X.Y.Z.dmg X.Y.Z`.
-   Merge it once CI is green.
-2. **Tag** the merge commit on `main` and push only that tag:
+1. **Open the release PR** from a branch named exactly `release/vX.Y.Z` in this repository, based on the latest `origin/main`:
    ```sh
-   git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z
+   python3 scripts/prepare_release.py pending               # how many lines users would notice are waiting
+   python3 scripts/prepare_release.py prepare --bump patch  # or minor, major; prints the new version
+   python3 scripts/prepare_release.py notes X.Y.Z           # read the notes that will be published
    ```
-3. **Watch the run:** `gh run list --workflow Release --branch vX.Y.Z --limit 1`, then `gh run watch <run-id> --exit-status`.
-4. **Write the notes** (see below) into a file and replace the generated body:
-   ```sh
-   gh release edit vX.Y.Z --title "vX.Y.Z" --notes-file notes.md
-   ```
-5. **Check the result:**
-   - `gh release view vX.Y.Z --json name,isDraft,isPrerelease,assets --jq '{name,isDraft,isPrerelease,assets:[.assets[].name]}'` shows exactly one asset `GTop-X.Y.Z.dmg`, not a draft or prerelease.
-   - `gh release list --limit 3` shows `vX.Y.Z` as `Latest`.
-   - The workflow already checked the app version in the DMG it built. To double-check the published file, download it into a new empty temp directory and run the same check (it mounts read-only and never opens or copies the app):
-     ```sh
-     D=$(mktemp -d)
-     gh release download vX.Y.Z -p 'GTop-X.Y.Z.dmg' -D "$D"
-     ./scripts/check-dmg-version.sh "$D/GTop-X.Y.Z.dmg" X.Y.Z
-     rm -rf "$D"
-     ```
-   - The release page shows the notes you wrote.
+   `prepare` bumps `VERSION` and moves both `Unreleased` / `未发布` sections under `X.Y.Z - YYYY-MM-DD`. If the notes read badly, fix the CHANGELOG lines. Commit only `VERSION` and `CHANGELOG.md`, title the PR `Release X.Y.Z`, and squash-merge it once CI and Merge checks are green. Merge the next release PR only after this version is published: only the current `VERSION` is ever released.
+2. **After the merge**, CI runs on `main`. When it passes, the [Release workflow](.github/workflows/release.yml):
+   - `check`: finds the commit that introduced the current `VERSION` and stops if that version already has a published GitHub release or if CI has not passed for that commit. PRs merged after the release PR wait for the next release.
+   - `build`: builds the app from that commit with the packaging scripts from `main`, signs it with the pinned identity, checks the version in the DMG and writes the notes.
+   - `publish`: creates a draft release, uploads the DMG, downloads it again and compares it, then publishes it as Latest, which creates the tag. If a step fails, nothing is public.
+   - `homebrew`: opens a PR that updates `Casks/gtop-gui.rb` in cliecy/homebrew-tap. If `TAP_TOKEN` is missing or refused, it only warns and prints the version and SHA-256 to set by hand.
+3. **Check the result:** `gh run list --workflow Release --limit 3`, then `gh release view vX.Y.Z`. It has one asset, `GTop-X.Y.Z.dmg`, and is `Latest`. Merge the tap PR.
 
-If a tag run fails (for example because `VERSION` wasn't bumped), no release is published. Fix the cause in a PR. Ask the owner before deleting and re-pushing a tag that is already public.
+**Retry.** Every later passing CI run on `main` retries a release that failed. To retry at once, use Actions → Release → Run workflow, or `gh workflow run Release`. A leftover draft is replaced. If CI failed on the release commit itself, re-run that CI run; if the code is at fault, fix it and release the next version. If the tag exists without a published release, it is reused only when it points at the release commit; otherwise the run fails and the owner decides.
+
+If GitHub refuses to create the tag because workflow files changed on `main` after the release commit ("Resource not accessible by integration"), the owner tags the commit named in the `check` job (`git tag vX.Y.Z <sha> && git push origin vX.Y.Z`) and retries. Tags do not start any workflow.
+
+**Dry run.** `gh workflow run Release -f dry_run=true` builds, signs and checks the current version, even if it is already released, and keeps the DMG, its SHA-256 and the notes in the `GTop-release` artifact. It makes no tag, release or Homebrew change. Do this after changing the workflow, signing or the packaging scripts.
+
+The jobs that sign or publish run in the GitHub environment `release`, which only `main` can use. They need the secrets `MACOS_RELEASE_P12` and `MACOS_RELEASE_PASSWORD` ([details](.github/macos-signing.md)) and, for Homebrew, the optional `TAP_TOKEN` (contents and pull requests on cliecy/homebrew-tap).
 
 ### Release notes
 
-The existing GitHub releases only have generated "Full Changelog" links, so there is no language convention yet. Write every release note in **Simplified Chinese first, then English** (the README and UI are Chinese), with the same content in both:
+`scripts/prepare_release.py notes` builds the notes from that version's CHANGELOG sections, in **Simplified Chinese first, then English** (the README and UI are Chinese), in this format:
 
 ```markdown
 ## 更新内容
-- 每条一个用户能感觉到的改动：对用户来说变了什么，而不是代码怎么改的。
+- CHANGELOG 中该版本的条目，不含「内部」小节。
 
 ## 升级注意事项
 - GTop 使用固定自签证书，没有公证。首次打开新版本时，可能需要在「系统设置 → 隐私与安全性」里点「仍要打开」。
-- 默认值、设置项、过滤规则或最低 macOS 版本的变化。没有就写「无」。
+- CHANGELOG 中「升级注意事项」小节的条目（如果有）。
 
 ---
 
 ## What's changed
-- One bullet per change a user can notice, saying what changed for them.
+- That version's CHANGELOG entries, without the Internal ones.
 
 ## Upgrade notes
 - GTop is self-signed and not notarized. On first launch of a new version macOS may require **Open Anyway** under System Settings → Privacy & Security.
-- Changed defaults, settings, filter rules or minimum macOS version. Write "None" if there are none.
+- The entries under "Upgrade notes" in the CHANGELOG, if any.
 
 **Full Changelog**: https://github.com/cliecy/gtop-gui/compare/vPREV...vX.Y.Z
 ```
 
-Build the "What's changed" bullets from the `Unreleased` section of CHANGELOG.md, not from commit messages. If a release changes nothing in the app itself (CI or packaging only), say so plainly. For `vPREV` use the previous release tag.
+So write the CHANGELOG lines for users: one bullet per change they can notice, saying what changed for them rather than how the code changed. Put changed defaults, settings, filter rules or minimum macOS version under `### Upgrade notes` / `### 升级注意事项`. If a release has only Internal entries, the notes say that the app itself did not change.
 
 ### CHANGELOG
 
 [CHANGELOG.md](CHANGELOG.md) has an English part and a Simplified Chinese part. Each starts with an `Unreleased` section (`未发布` in the Chinese part).
 
-- Every merged PR that users would notice adds one line to both sections, in the PR itself. If an external PR lacks it, add it when you merge, or in a follow-up PR.
+- Every merged PR that users would notice adds one line to both sections, in the PR itself. If an external PR lacks it, ask the author to add it.
 - CI-, test- or docs-only PRs may add a line under an `Internal` / `内部` sub-heading, or skip it.
-- When releasing, the release notes come from the `Unreleased` section, which is then renamed to the version (step 1 above).
+- Both parts must say the same. The release notes are built from them.
 
 ## Issues and pull requests
 
@@ -187,18 +192,27 @@ An external PR can be merged when all of these hold:
 
 - CI is green.
 - The change is clear, focused and within the project's scope: a macOS app that monitors GPUs on SSH hosts and Slurm clusters.
-- It doesn't touch `LICENSE`, `VERSION`, `.github/workflows/`, `scripts/build-app.sh`, `scripts/build-dmg.sh`, `scripts/check-dmg-version.sh` or anything else in the release process.
+- It doesn't touch `LICENSE`. It touches `VERSION`, `.github/`, or the signing, release and review scripts (`PROTECTED` in `scripts/pr_gate.py`) only if the owner approved that.
 - It doesn't bundle unrelated changes, build output (`dist/`, `.build/`, `.dmg`), Xcode project files or local settings.
 - It contains no personal information (see above), including in test fixtures.
 - It doesn't run new remote commands on users' servers without a clear reason. New commands GTop sends over SSH need the owner's agreement.
 
 If a PR meets everything except a small fix, ask the author to make it. Don't push to their branch without asking.
 
+### Merge checks
+
+The [PR checks workflow](.github/workflows/pr-review.yml) runs `scripts/pr_gate.py` from `main` on every PR: the rules above that can be read from file names and CHANGELOG lines. It uses no secrets and never runs scripts from the PR. It sets one label (`ready-to-merge`, `needs-changes`, `needs-owner` or `blocked`) and updates one comment, and its **Merge checks** job fails unless the result is `ready-to-merge`. Fork PRs get a read-only token, so they may have no label or comment, but the job result still counts. PRs by people who are not in [.github/MAINTAINERS](.github/MAINTAINERS) are external.
+
+Two labels adjust the result, and adding or removing either re-runs the job:
+
+- `owner-approved` accepts a `needs-owner` result. Only the owner decides that; an agent never adds it on its own. New commits remove it.
+- `no-changelog` records that users cannot notice the change, for example a refactor. It skips only the CHANGELOG rule.
+
+`ready-to-merge` covers only these rules. CI and a code review are still needed.
+
 ## Known problems
 
 Tell the owner about these rather than fixing them silently. Fixes that touch the release process need the owner's agreement.
 
-- **The v1.1.1 DMG reports 1.1.0.** The published `v1.1.1` DMG contains an app whose `Info.plist` says `1.1.0` (build `2`), because the version used to be hardcoded in `build-app.sh`. Builds now take the version from the tag, so this can't recur, but the existing asset is unchanged.
+- **The v1.1.1 DMG reports 1.1.0.** The published `v1.1.1` DMG contains an app whose `Info.plist` says `1.1.0` (build `2`), because the version used to be hardcoded in `build-app.sh`. Builds now take the version from `VERSION` and check it, so this can't recur, but the existing asset is unchanged. The `v1.1.1` tag is also older than the commit that added `VERSION`, which only matters for dry runs of 1.1.1.
 - **`v1.1.0` has a tag but no GitHub release**, and the initial version has no tag.
-- **Release notes are generated** (`generate_release_notes: true`), so every release must be edited by hand (step 4).
-- The release workflow also builds a DMG on every push to `main`, named after `VERSION` (for example `GTop-1.1.1.dmg`). It is only a workflow artifact and is not published.

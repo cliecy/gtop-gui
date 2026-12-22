@@ -1,65 +1,231 @@
 name: Release
 
-on:
-  push:
-    branches: [main]
-    tags:
-      - 'v*'
-  pull_request:
-    paths:
-      - 'VERSION'
-      - 'scripts/build-app.sh'
-      - 'scripts/build-dmg.sh'
-      - 'scripts/check-dmg-version.sh'
-      - '.github/workflows/release.yml'
+# Publishes a release after a "Release X.Y.Z" pull request is merged: when CI passes on main, this
+# finds the commit that introduced the current VERSION and, unless that version already has a published
+# GitHub release, builds, signs and publishes it, then opens the Homebrew tap PR. Every later passing CI
+# run on main retries a release that failed. scripts/release_check.py makes the decision.
+#
+# By hand: Actions → Release → Run workflow retries at once. With dry_run it builds and signs the
+# current version, even a released one, and keeps the result as an artifact without publishing anything.
+#
+# Secrets, usable only from the `release` environment (main only):
+#   MACOS_RELEASE_P12, MACOS_RELEASE_PASSWORD   the signing identity, see .github/macos-signing.md
+#   TAP_TOKEN                                   optional: contents and pull requests on cliecy/homebrew-tap
 
-permissions:
-  contents: write
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and sign the current version without publishing anything
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  # One release at a time. A newer waiting run replaces an older waiting one, so runs that release
+  # nothing (failed or pull request CI, dry runs) must not use the same group.
+  group: >-
+    ${{ inputs.dry_run && 'release-dry-run'
+        || (github.event_name == 'workflow_dispatch'
+            || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) && 'release'
+        || format('release-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
-  build-dmg:
-    runs-on: macos-latest
+  # Cheap check on Linux; the macOS runner and the secrets are used only when there is a release.
+  check:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      release: ${{ steps.find.outputs.release }}
+      sha: ${{ steps.find.outputs.sha }}
+      version: ${{ steps.find.outputs.version }}
+      tag: ${{ steps.find.outputs.tag }}
+      tools: ${{ steps.find.outputs.tools }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the release commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$EVENT" = workflow_dispatch ]; then flags+=(--manual); fi
+          if [ "$DRY_RUN" = true ]; then flags+=(--dry-run); fi
+          python3 -B scripts/release_check.py --repo "$REPO" "${flags[@]}" | tee -a "$GITHUB_OUTPUT"
+          echo "tools=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: read
+    env:
+      SHA: ${{ needs.check.outputs.sha }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.check.outputs.tools }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest-stable
-      - name: Determine version
-        id: version
+      # The app, VERSION and CHANGELOG come from the release commit. The packaging scripts come from
+      # main, so a fix to them also applies to a release that is already merged.
+      - name: Check out the release commit
         run: |
-          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            if [[ "$VERSION" != "$FILE_VERSION" ]]; then
-              echo "::error::Tag $GITHUB_REF_NAME does not match VERSION file ($FILE_VERSION). Bump VERSION in a release PR before tagging."
-              exit 1
-            fi
-          else
-            VERSION="$FILE_VERSION"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building version $VERSION"
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/src" "$SHA"
+          cp scripts/build-app.sh scripts/build-dmg.sh scripts/check-dmg-version.sh "$RUNNER_TEMP/src/scripts/"
+          mkdir "$RUNNER_TEMP/out"
+          python3 -B scripts/prepare_release.py --root "$RUNNER_TEMP/src" notes "$VERSION" > "$RUNNER_TEMP/out/notes.md"
+          cat "$RUNNER_TEMP/out/notes.md"
       - name: Import pinned macOS release identity
-        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
         env:
           MACOS_RELEASE_P12: ${{ secrets.MACOS_RELEASE_P12 }}
           MACOS_RELEASE_PASSWORD: ${{ secrets.MACOS_RELEASE_PASSWORD }}
-        run: bash "$GITHUB_WORKSPACE/.github/import-macos-key.sh"
-      - name: Build DMG
-        run: ./scripts/build-dmg.sh "${{ steps.version.outputs.version }}"
+        run: bash .github/import-macos-key.sh
+      - name: Build and sign the DMG
+        env:
+          GTOP_REQUIRE_RELEASE_ID: '1'
+        run: '"$RUNNER_TEMP/src/scripts/build-dmg.sh" "$VERSION"'
       - name: Remove temporary signing keychain
         if: always() && env.RELEASE_KEYCHAIN != ''
         run: security delete-keychain "$RELEASE_KEYCHAIN"
-      - name: Check app version in DMG
-        run: ./scripts/check-dmg-version.sh "dist/GTop-${{ steps.version.outputs.version }}.dmg" "${{ steps.version.outputs.version }}"
-      - name: Upload DMG as artifact
-        uses: actions/upload-artifact@v4
+      - name: Check the DMG
+        run: |
+          set -euo pipefail
+          dmg="GTop-$VERSION.dmg"
+          "$RUNNER_TEMP/src/scripts/check-dmg-version.sh" "$RUNNER_TEMP/src/dist/$dmg" "$VERSION"
+          cp "$RUNNER_TEMP/src/dist/$dmg" "$RUNNER_TEMP/out/"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 "$dmg" | tee sha256.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: GTop-dmg
-          path: dist/GTop-*.dmg
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          name: GTop-release
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    outputs:
+      sha256: ${{ steps.publish.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          files: dist/GTop-*.dmg
-          generate_release_notes: true
+          name: GTop-release
+          path: out
+      - name: Draft, upload, check and publish
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.check.outputs.sha }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          dmg="GTop-$VERSION.dmg"
+          (cd out && sha256sum -c sha256.txt)
+          tag_commit() {
+            git ls-remote "https://github.com/$GH_REPO" "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -n1 | cut -f1
+          }
+          existing=$(tag_commit)
+          if [ -n "$existing" ] && [ "$existing" != "$SHA" ]; then
+            echo "::error::Tag $TAG points at $existing, not at the release commit $SHA"; exit 1
+          fi
+          releases=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate \
+                       --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
+          while read -r id draft; do
+            [ -n "$id" ] || continue
+            [ "$draft" = true ] || { echo "::error::$TAG is already published"; exit 1; }
+            echo "Replacing leftover draft $id"
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done <<<"$releases"
+
+          # GitHub creates the tag when the draft is published, so until then nothing is public.
+          gh release create "$TAG" --draft --target "$SHA" --title "$TAG" --notes-file out/notes.md "out/$dmg"
+          mkdir check
+          gh release download "$TAG" -p "$dmg" -D check
+          cmp "check/$dmg" "out/$dmg"
+          gh release edit "$TAG" --target "$SHA" --draft=false --latest
+          [ "$(tag_commit)" = "$SHA" ] || { echo "::error::Published, but $TAG is not at $SHA"; exit 1; }
+          echo "sha256=$(cut -d' ' -f1 out/sha256.txt)" >> "$GITHUB_OUTPUT"
+          echo "::notice::Published https://github.com/$GH_REPO/releases/tag/$TAG"
+
+  homebrew:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    env:
+      GH_TOKEN: ${{ secrets.TAP_TOKEN }}
+      TAP: cliecy/homebrew-tap
+      CASK: Casks/gtop-gui.rb
+    steps:
+      - name: Open the Homebrew tap PR
+        id: tap
+        # The release is already out: a tap problem is a warning, not a failure.
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          SHA256: ${{ needs.publish.outputs.sha256 }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "TAP_TOKEN is not set"; exit 1; }
+          gh auth setup-git
+          git clone --quiet "https://github.com/$TAP.git" tap
+          cd tap
+          sed -i -E "s/^  version \"[^\"]+\"/  version \"$VERSION\"/; s/^  sha256 \"[0-9a-f]+\"/  sha256 \"$SHA256\"/" "$CASK"
+          grep -qF "version \"$VERSION\"" "$CASK"
+          grep -qF "sha256 \"$SHA256\"" "$CASK"
+          if git diff --quiet; then echo "The tap is up to date."; exit 0; fi
+          branch="gtop-gui-$VERSION"
+          git switch -q -c "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "gtop-gui $VERSION"
+          git push -q --force origin "$branch"
+          url=$(gh api "repos/$TAP/pulls?head=${TAP%/*}:$branch&state=open" --jq '.[0].html_url // empty')
+          if [ -z "$url" ]; then
+            url=$(gh api "repos/$TAP/pulls" -f title="gtop-gui $VERSION" -f head="$branch" -f base=main \
+                    -f body="Update GTop to [$VERSION]($RELEASE_URL). SHA-256 of the published DMG: \`$SHA256\`." --jq .html_url)
+          fi
+          echo "::notice::Homebrew tap PR: $url"
+      - name: Warn if the tap was not updated
+        if: steps.tap.outcome == 'failure'
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          SHA256: ${{ needs.publish.outputs.sha256 }}
+        run: echo "::warning::The release is published, but the Homebrew tap PR was not opened (TAP_TOKEN missing or refused, see the step above). Set version \"$VERSION\" and sha256 \"$SHA256\" in $CASK of $TAP by hand."

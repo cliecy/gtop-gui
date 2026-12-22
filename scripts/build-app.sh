@@ -10,7 +10,7 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 # Version: first argument (e.g. "1.2.0" or "v1.2.0"), else the VERSION file at the repo root.
-# The release workflow passes the tag, so the app always reports the tag's version.
+# The release workflow passes the version it tags, so the app always reports the tag's version.
 APP_VERSION="${1:-$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")}"
 APP_VERSION="${APP_VERSION#v}"
 if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
@@ -101,8 +101,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-# PRs and local builds can use ad-hoc signing. Release tags require the pinned key.
-if [[ ${GITHUB_REF:-} == refs/tags/v* ]]; then : "${MACOS_RELEASE_ID:?Missing release identity}"; fi
+# PRs and local builds can use ad-hoc signing. The release workflow requires the pinned key.
+if [[ -n ${GTOP_REQUIRE_RELEASE_ID:-} ]]; then : "${MACOS_RELEASE_ID:?Missing release identity}"; fi
 codesign --force --timestamp=none --sign "${MACOS_RELEASE_ID:--}" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 if [[ -n ${MACOS_RELEASE_ID:-} ]]; then
