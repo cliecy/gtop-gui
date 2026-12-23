@@ -4,6 +4,7 @@ import SwiftUI
 struct MainWindowView: View {
     @Bindable var store: ClusterMonitorStore
     @Bindable var coordinator: AppCoordinator
+    let notifications: NotificationService
 
     @State private var searchText: String = ""
     @State private var toastMessage: String?
@@ -87,7 +88,7 @@ struct MainWindowView: View {
             }
         }
         .sheet(isPresented: $coordinator.showRuleManager) {
-            RuleManagerView(store: store)
+            RuleManagerView(store: store, notifications: notifications)
         }
         .frame(minWidth: 980, minHeight: 640)
     }
@@ -116,6 +117,7 @@ struct MainWindowView: View {
         case .idleGPUs:
             IdleGPUsView(
                 store: store,
+                notifications: notifications,
                 searchText: searchText,
                 onSelectHost: { coordinator.selection = .host($0) },
                 onNotify: showToast

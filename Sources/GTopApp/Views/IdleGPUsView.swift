@@ -10,6 +10,7 @@ enum IdleGroupMode: String, CaseIterable, Identifiable {
 
 struct IdleGPUsView: View {
     @Bindable var store: ClusterMonitorStore
+    let notifications: NotificationService
     let searchText: String
     let onSelectHost: (String) -> Void
     let onNotify: (String) -> Void
@@ -66,6 +67,8 @@ struct IdleGPUsView: View {
                     .labelsHidden()
                     .frame(width: 230)
                 }
+
+                FreeGPUWatchBar(store: store, notifications: notifications)
 
                 // Inline Threshold Bar for Direct GPU servers
                 if !store.allOnlineGPUs.isEmpty {
@@ -257,14 +260,16 @@ struct IdleGPUsView: View {
     // MARK: - Direct GPU Thresholds & Sections
 
     private var thresholdControls: some View {
-        HStack(spacing: 20) {
+        HStack(spacing: 14) {
             Text("直连 GPU 空闲条件：")
                 .font(.caption.weight(.medium))
+                .fixedSize()
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
                 Text("最大算力")
                     .font(.caption)
+                    .fixedSize()
                     .foregroundStyle(.secondary)
                 Slider(
                     value: Binding(
@@ -274,7 +279,7 @@ struct IdleGPUsView: View {
                     in: 0...50,
                     step: 5
                 )
-                .frame(width: 100)
+                .frame(minWidth: 50, maxWidth: 100)
                 Text("≤ \(Int(store.settings.idleThreshold.maxGPUUtilization))%")
                     .font(.caption.monospacedDigit())
                     .frame(width: 42, alignment: .trailing)
@@ -283,6 +288,7 @@ struct IdleGPUsView: View {
             HStack(spacing: 8) {
                 Text("最大显存")
                     .font(.caption)
+                    .fixedSize()
                     .foregroundStyle(.secondary)
                 Slider(
                     value: Binding(
@@ -292,7 +298,7 @@ struct IdleGPUsView: View {
                     in: 0...50,
                     step: 5
                 )
-                .frame(width: 100)
+                .frame(minWidth: 50, maxWidth: 100)
                 Text("≤ \(Int(store.settings.idleThreshold.maxMemoryPercent))%")
                     .font(.caption.monospacedDigit())
                     .frame(width: 42, alignment: .trailing)
@@ -307,8 +313,9 @@ struct IdleGPUsView: View {
             )
             .toggleStyle(.checkbox)
             .font(.caption)
+            .fixedSize()
 
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

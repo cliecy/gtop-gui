@@ -55,6 +55,12 @@ struct MenuBarContentView: View {
                 )
             }
 
+            if let hit = store.freeGPUHit {
+                FreeGPUHitRow(store: store, hit: hit)
+            } else if let watch = store.freeGPUWatch {
+                FreeGPUWatchRow(store: store, watch: watch)
+            }
+
             Divider()
 
             if store.monitoredHostStates.isEmpty {

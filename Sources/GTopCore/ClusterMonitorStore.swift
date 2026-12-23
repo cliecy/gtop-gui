@@ -12,10 +12,15 @@ public final class ClusterMonitorStore {
     public var configError: String?
     public var lastConfigReload: Date?
     public var isRefreshingAll: Bool = false
+    /// The result of the last finished free GPU watch, shown until the user dismisses it.
+    public private(set) var freeGPUHit: FreeGPUHit?
+
+    /// Called once per notice. The app turns them into macOS notifications.
+    @ObservationIgnored public var onAlert: (@MainActor (MonitorAlert) -> Void)?
 
     private let sshConfigParser = SSHConfigParser()
     private let ruleEngine = FilterRuleEngine()
-    private let sshClient = SSHClient()
+    private let sshClient: any HostPolling
     private let settingsStore: SettingsStore
     private let demoProvider = DemoDataProvider()
 
@@ -25,11 +30,25 @@ public final class ClusterMonitorStore {
     private var demoTick: Int = 0
     /// Separate in-memory selection overrides for Demo Mode so user's real SSH selections are never modified
     private var demoOverrides: [String: ManualHostOverride] = [:]
+    /// Demo Mode has its own watch, so demo data never finishes the user's real one
+    private var demoWatch: FreeGPUWatch?
 
-    public init(settingsStore: SettingsStore = SettingsStore(), autoStart: Bool = true) {
+    private var watchTracker = FreeGPUWatchTracker()
+    private var jobTracker = SlurmJobTracker()
+    /// Polls started before the last wake, resume or mode switch are stale and never raise alerts
+    private var alertEpoch = 0
+    @ObservationIgnored private var backgroundActivity: NSObjectProtocol?
+
+    public init(
+        settingsStore: SettingsStore = SettingsStore(),
+        sshClient: any HostPolling = SSHClient(),
+        autoStart: Bool = true
+    ) {
         self.settingsStore = settingsStore
+        self.sshClient = sshClient
         self.settings = settingsStore.load()
         reloadSSHConfig()
+        syncBackgroundActivity()
         if autoStart {
             startPollingLoop()
         }
@@ -165,6 +184,122 @@ public final class ClusterMonitorStore {
         }
     }
 
+    // MARK: - Free GPU Watch & Slurm Job Notices
+
+    public var freeGPUWatch: FreeGPUWatch? {
+        isDemoMode ? demoWatch : settings.freeGPUWatch
+    }
+
+    public func startFreeGPUWatch(_ watch: FreeGPUWatch) {
+        freeGPUHit = nil
+        watchTracker.reset()
+        setFreeGPUWatch(watch)
+    }
+
+    public func cancelFreeGPUWatch() {
+        setFreeGPUWatch(nil)
+    }
+
+    public func dismissFreeGPUHit() {
+        freeGPUHit = nil
+    }
+
+    public func setSlurmJobNotices(_ enabled: Bool) {
+        jobTracker.reset()
+        settings.notifySlurmJobs = enabled
+        settingsStore.save(settings)
+        syncBackgroundActivity()
+    }
+
+    /// True when a watch can't fire because none of its hosts is being monitored.
+    /// Watches never select or connect a host by themselves.
+    public var freeGPUWatchHasNoHost: Bool {
+        guard let watch = freeGPUWatch else { return false }
+        return !monitoredHostStates.contains { watch.covers(host: $0.config.alias) }
+    }
+
+    /// The most matching GPUs any single monitored host or Slurm node has. Nil when none is known yet.
+    public func largestGPUCount(for watch: FreeGPUWatch) -> Int? {
+        let counts = monitoredHostStates
+            .filter { watch.covers(host: $0.config.alias) }
+            .flatMap { host in
+                [host.gpus.filter { watch.matches(model: $0.shortName) }.count]
+                    + (host.slurm?.gpuNodes ?? []).map(watch.totalGPUs(on:))
+            }
+        return counts.max().flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// GPU models seen on monitored hosts, for the watch's model menu.
+    public var knownGPUModels: [String] {
+        let names = monitoredHostStates.flatMap { host in
+            host.gpus.map(\.shortName)
+                + (host.slurm?.gpuNodes ?? []).flatMap { node in
+                    node.gpuBreakdown.isEmpty ? [node.gpuType] : node.gpuBreakdown.map(\.type)
+                }
+        }
+        return Set(names).subtracting(["GPU", ""]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private func setFreeGPUWatch(_ watch: FreeGPUWatch?) {
+        if isDemoMode {
+            demoWatch = watch
+        } else {
+            settings.freeGPUWatch = watch
+            settingsStore.save(settings)
+        }
+        syncBackgroundActivity()
+    }
+
+    /// The Mac woke up: SSH connections from before are dead, and earlier samples are too old to compare with.
+    public func handleWake() {
+        resetAlertHistory()
+        if !isDemoMode {
+            sshClient.closeAllControlMasters()
+        }
+    }
+
+    private func resetAlertHistory() {
+        alertEpoch += 1
+        watchTracker.reset()
+        jobTracker.reset()
+    }
+
+    private func resetAlertHistory(host alias: String) {
+        watchTracker.reset(host: alias)
+        jobTracker.reset(host: alias)
+    }
+
+    private func raiseAlerts(for snapshot: HostPollSnapshot, host alias: String) {
+        if let watch = freeGPUWatch,
+           let hit = watchTracker.observe(snapshot, host: alias, watch: watch, threshold: settings.idleThreshold)
+        {
+            setFreeGPUWatch(nil)
+            watchTracker.reset()
+            freeGPUHit = hit
+            onAlert?(.freeGPU(hit))
+        }
+        if settings.notifySlurmJobs, let slurm = snapshot.slurm {
+            for notice in jobTracker.observe(slurm, host: alias) {
+                onAlert?(.slurmJobs(notice))
+            }
+        }
+    }
+
+    /// Keeps App Nap from slowing polling down while the user waits for a notice with no window open.
+    /// The Mac may still go to sleep.
+    private func syncBackgroundActivity() {
+        let needed = !isPaused && (freeGPUWatch != nil || settings.notifySlurmJobs)
+        if needed, backgroundActivity == nil {
+            backgroundActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Waiting for a free GPU or a Slurm job"
+            )
+        } else if !needed, let activity = backgroundActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            backgroundActivity = nil
+        }
+    }
+
     // MARK: - Configuration & Rules
 
     public func reloadSSHConfig() {
@@ -193,6 +328,7 @@ public final class ClusterMonitorStore {
         } catch {
             allHosts = []
             hostStates = [:]
+            resetAlertHistory()
             configError = error.localizedDescription
             lastConfigReload = Date()
         }
@@ -203,6 +339,10 @@ public final class ClusterMonitorStore {
         demoTick = 0
         hostStates = [:]
         inFlightHosts.removeAll()
+        demoWatch = nil
+        freeGPUHit = nil
+        resetAlertHistory()
+        syncBackgroundActivity()
         if isDemoMode {
             demoOverrides = [
                 "slurm-hpc-login": .forceEnable,
@@ -285,11 +425,6 @@ public final class ClusterMonitorStore {
                 }
             }
         }
-        if !selected {
-            for alias in aliases {
-                sshClient.closeControlMaster(alias: alias, sshConfigPath: settings.sshConfigPath)
-            }
-        }
     }
 
     public func setManualOverride(for alias: String, override: ManualHostOverride) {
@@ -312,9 +447,6 @@ public final class ClusterMonitorStore {
             } else {
                 s.manualOverrides[alias] = override
             }
-        }
-        if override == .forceDisable {
-            sshClient.closeControlMaster(alias: alias, sshConfigPath: settings.sshConfigPath)
         }
     }
 
@@ -358,13 +490,19 @@ public final class ClusterMonitorStore {
     private func reconcileHostStates() {
         let validAliases = Set(allHosts.map(\.alias))
         // Drop removed hosts
-        hostStates = hostStates.filter { validAliases.contains($0.key) }
+        for alias in hostStates.keys where !validAliases.contains(alias) {
+            hostStates[alias] = nil
+            resetAlertHistory(host: alias)
+        }
 
         let evalSettings = effectiveEvaluationSettings()
         for host in allHosts {
             let evaluation = ruleEngine.evaluate(host: host, settings: evalSettings)
             if var existing = hostStates[host.alias] {
                 let becameMonitored = !existing.isMonitored && evaluation.isMonitored
+                if existing.isMonitored && !evaluation.isMonitored {
+                    disconnect(host.alias)
+                }
                 existing.config = host
                 existing.isMonitored = evaluation.isMonitored
                 existing.effectiveGroup = evaluation.group
@@ -390,10 +528,19 @@ public final class ClusterMonitorStore {
         }
     }
 
+    private func disconnect(_ alias: String) {
+        resetAlertHistory(host: alias)
+        if !isDemoMode {
+            sshClient.closeControlMaster(alias: alias, sshConfigPath: settings.sshConfigPath)
+        }
+    }
+
     // MARK: - Polling Scheduler
 
     public func togglePause() {
         isPaused.toggle()
+        resetAlertHistory()
+        syncBackgroundActivity()
         if !isPaused {
             Task { await refreshAllNow() }
         }
@@ -530,6 +677,7 @@ public final class ClusterMonitorStore {
         let timeout = settings.sshTimeoutSeconds
         let demoMode = isDemoMode
         let currentDemoTick = demoTick
+        let epoch = alertEpoch
 
         let result: Result<HostPollSnapshot, Error>
         if demoMode {
@@ -548,6 +696,11 @@ public final class ClusterMonitorStore {
         }
 
         guard var updated = hostStates[alias] else { return }
+        guard updated.isMonitored else {
+            // Deselected while the poll was running: it may have opened the connection again.
+            disconnect(alias)
+            return
+        }
         let maxHistory = max(20, settings.historyLength)
 
         switch result {
@@ -616,6 +769,13 @@ public final class ClusterMonitorStore {
         }
 
         hostStates[alias] = updated
+
+        guard epoch == alertEpoch else { return }
+        if case .success(let snapshot) = result, snapshot.isComplete {
+            raiseAlerts(for: snapshot, host: alias)
+        } else {
+            resetAlertHistory(host: alias)
+        }
     }
 }
 

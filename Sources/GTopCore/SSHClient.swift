@@ -6,6 +6,8 @@ public enum SSHClientError: Error, LocalizedError, Sendable {
     case authenticationFailed(String)
     case connectionFailed(String)
     case launchFailed(String)
+    /// The cluster only lets users with a running job log in to this compute node.
+    case nodeAccessDenied(node: String, detail: String)
 
     public var errorDescription: String? {
         switch self {
@@ -17,8 +19,24 @@ public enum SSHClientError: Error, LocalizedError, Sendable {
             return "SSH 连接失败：\(detail)"
         case .launchFailed(let detail):
             return "无法启动本地 ssh 进程：\(detail)"
+        case .nodeAccessDenied(let node, let detail):
+            return "集群限制直接 SSH 登录计算节点 \(node)（\(detail)）。通常需要你在该节点上有运行中的作业，此时请在作业列表里对该作业点「实时 GPU」。"
         }
     }
+}
+
+/// What the store needs from the SSH layer. Tests replace it with a fake that never connects.
+public protocol HostPolling: Sendable {
+    func pollHost(alias: String, sshConfigPath: String, timeoutSeconds: Double) async throws -> HostPollSnapshot
+    func probeSlurmNodeLiveGPU(
+        loginAlias: String,
+        nodeName: String,
+        jobID: String?,
+        sshConfigPath: String,
+        timeoutSeconds: Double
+    ) async throws -> SlurmLiveNodeSnapshot
+    func closeControlMaster(alias: String, sshConfigPath: String)
+    func closeAllControlMasters()
 }
 
 /// Executes remote `nvidia-smi` probes via system `/usr/bin/ssh` with ControlMaster multiplexing.
@@ -28,19 +46,19 @@ public enum SSHClientError: Error, LocalizedError, Sendable {
 /// Crucially, stdout/stderr/stdin use temporary files instead of OS pipes so OpenSSH's
 /// background `ControlPersist` mux daemon (which inherits open FDs) can NEVER cause
 /// pipe-EOF deadlocks after the foreground `ssh` command exits.
-public final class SSHClient: Sendable {
+public final class SSHClient: HostPolling {
     private let parser = NvidiaSMIParser()
     private let controlDir: String
     private let ioDir: String
     private let probeScriptPath: String
     private let smiOnlyScriptPath: String
 
-    public init() {
-        let uid = getuid()
-        self.controlDir = "/tmp/gtop-ssh-\(uid)"
-        self.ioDir = "/tmp/gtop-ssh-\(uid)/io"
-        self.probeScriptPath = "/tmp/gtop-ssh-\(uid)/probe.sh"
-        self.smiOnlyScriptPath = "/tmp/gtop-ssh-\(uid)/smi-only.sh"
+    /// Tests pass their own directory so they never touch the files of a running GTop.
+    public init(workDirectory: String = "/tmp/gtop-ssh-\(getuid())") {
+        self.controlDir = workDirectory
+        self.ioDir = "\(workDirectory)/io"
+        self.probeScriptPath = "\(workDirectory)/probe.sh"
+        self.smiOnlyScriptPath = "\(workDirectory)/smi-only.sh"
 
         let fm = FileManager.default
         try? fm.createDirectory(
@@ -106,7 +124,8 @@ public final class SSHClient: Sendable {
             gpus: parsed.gpus,
             slurm: parsed.slurm,
             latencyMs: elapsedMs,
-            timestamp: Date()
+            timestamp: Date(),
+            isComplete: parsed.isComplete
         )
     }
 
@@ -152,6 +171,7 @@ public final class SSHClient: Sendable {
         }
 
         var lastError: Error?
+        var allStderr = ""
         for attempt in attempts {
             let start = Date()
             do {
@@ -165,6 +185,8 @@ public final class SSHClient: Sendable {
                 let stdout = String(data: result.stdout, encoding: .utf8) ?? ""
                 let stderr = String(data: result.stderr, encoding: .utf8)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+                allStderr += stderr + "\n"
 
                 if stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let msg = Self.summarizeSSHStderr(stderr, exitCode: result.exitCode)
@@ -186,13 +208,16 @@ public final class SSHClient: Sendable {
             }
         }
 
-        let detail = lastError?.localizedDescription ?? "无法连接到计算节点 \(nodeName)"
-        if jobID == nil && (detail.localizedCaseInsensitiveContains("Permission denied") || detail.localizedCaseInsensitiveContains("Access denied")) {
-            throw SSHClientError.authenticationFailed(
-                "集群限制直接 SSH 登录计算节点 \(nodeName)（\(detail)）。若你在此节点有运行中的作业，请从作业列表点击该作业通过 srun --overlap 探测。"
-            )
+        if jobID == nil, Self.isNodeAccessDenied(allStderr) {
+            throw SSHClientError.nodeAccessDenied(node: nodeName, detail: Self.summarizeSSHStderr(allStderr, exitCode: 255))
         }
-        throw lastError ?? SSHClientError.connectionFailed(detail)
+        throw lastError ?? SSHClientError.connectionFailed("无法连接到计算节点 \(nodeName)")
+    }
+
+    /// Looks at the whole output: the reason is often followed by a plain "Connection closed" line.
+    static func isNodeAccessDenied(_ stderr: String) -> Bool {
+        ["access denied", "permission denied", "pam_slurm_adopt"]
+            .contains { stderr.localizedCaseInsensitiveContains($0) }
     }
 
     private func buildSSHBaseArgs(
@@ -444,12 +469,14 @@ public final class SSHClient: Sendable {
         return env
     }
 
-    private static func summarizeSSHStderr(_ stderr: String, exitCode: Int32) -> String {
+    static func summarizeSSHStderr(_ stderr: String, exitCode: Int32) -> String {
         let lines = stderr
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("Warning: Permanently added") }
-        if let meaningful = lines.last {
+        // "Connection closed by …" only says that it ended; the line before it says why.
+        let reason = lines.last { !($0.hasPrefix("Connection ") && $0.contains("closed")) }
+        if let meaningful = reason ?? lines.last {
             return meaningful
         }
         return "退出码 \(exitCode)"
