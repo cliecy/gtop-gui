@@ -13,7 +13,18 @@ final class AppCoordinator {
 final class GTopAppDelegate: NSObject, NSApplicationDelegate {
     var onTerminate: (() -> Void)?
     var onReopenMainWindow: (() -> Void)?
+    var onWillFinishLaunching: (@MainActor () -> Void)?
+    var staysInMenuBar: (@MainActor () -> Bool)?
     @MainActor var statusBarController: StatusBarController?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        onWillFinishLaunching?()
+    }
+
+    /// SwiftUI quits an app when its only `Window` closes, unless this says otherwise.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(staysInMenuBar?() ?? false)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Bundle.main.bundleURL.pathExtension != "app" {
@@ -76,13 +87,15 @@ struct GTopCommands: Commands {
 private struct RootSceneView: View {
     let store: ClusterMonitorStore
     let coordinator: AppCoordinator
+    let notifications: NotificationService
     let appDelegate: GTopAppDelegate
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         MainWindowView(
             store: store,
-            coordinator: coordinator
+            coordinator: coordinator,
+            notifications: notifications
         )
         .onAppear {
             store.startIfNeeded()
@@ -105,8 +118,14 @@ private struct RootSceneView: View {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
+            notifications.onOpen = { destination in
+                coordinator.selection = destination
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
             appDelegate.onTerminate = { [store, appDelegate] in
-                Task { @MainActor in
+                // The app exits right after this call, so a new Task would never run.
+                MainActor.assumeIsolated {
                     appDelegate.statusBarController?.stop()
                     store.shutdown()
                 }
@@ -121,9 +140,30 @@ struct GTopApp: App {
 
     private let store: ClusterMonitorStore
     private let coordinator = AppCoordinator()
+    private let notifications = NotificationService()
 
     init() {
-        self.store = ClusterMonitorStore(autoStart: false)
+        let store = ClusterMonitorStore(autoStart: false)
+        let notifications = notifications
+        self.store = store
+        store.onAlert = { notifications.show($0) }
+
+        appDelegate.onWillFinishLaunching = {
+            notifications.start()
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { store.handleWake() }
+            }
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { notifications.refreshPermission() }
+            }
+        }
+        appDelegate.staysInMenuBar = {
+            store.settings.showMenuBarExtra || store.freeGPUWatch != nil || store.settings.notifySlurmJobs
+        }
     }
 
     var body: some Scene {
@@ -131,6 +171,7 @@ struct GTopApp: App {
             RootSceneView(
                 store: store,
                 coordinator: coordinator,
+                notifications: notifications,
                 appDelegate: appDelegate
             )
         }

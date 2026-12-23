@@ -536,6 +536,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoConnectWhenNoIncludeRules: Bool
     public var idleThreshold: IdleThreshold
     public var showMenuBarExtra: Bool
+    /// The free GPU watch in progress, kept so that it survives a restart of the app.
+    public var freeGPUWatch: FreeGPUWatch?
+    public var notifySlurmJobs: Bool
 
     public init(
         sshConfigPath: String = "~/.ssh/config",
@@ -547,7 +550,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         customGroups: [String: String] = [:],
         autoConnectWhenNoIncludeRules: Bool = false,
         idleThreshold: IdleThreshold = IdleThreshold(),
-        showMenuBarExtra: Bool = true
+        showMenuBarExtra: Bool = true,
+        freeGPUWatch: FreeGPUWatch? = nil,
+        notifySlurmJobs: Bool = false
     ) {
         self.sshConfigPath = sshConfigPath
         self.refreshIntervalSeconds = refreshIntervalSeconds
@@ -559,6 +564,29 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.autoConnectWhenNoIncludeRules = autoConnectWhenNoIncludeRules
         self.idleThreshold = idleThreshold
         self.showMenuBarExtra = showMenuBarExtra
+        self.freeGPUWatch = freeGPUWatch
+        self.notifySlurmJobs = notifySlurmJobs
+    }
+
+    /// Keys missing from a file written by another version keep their defaults. Without this, one new
+    /// setting would make the whole file unreadable and reset the user's hosts and rules.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        self.init(
+            sshConfigPath: try c.decodeIfPresent(String.self, forKey: .sshConfigPath) ?? d.sshConfigPath,
+            refreshIntervalSeconds: try c.decodeIfPresent(Double.self, forKey: .refreshIntervalSeconds) ?? d.refreshIntervalSeconds,
+            sshTimeoutSeconds: try c.decodeIfPresent(Double.self, forKey: .sshTimeoutSeconds) ?? d.sshTimeoutSeconds,
+            historyLength: try c.decodeIfPresent(Int.self, forKey: .historyLength) ?? d.historyLength,
+            rules: try c.decodeIfPresent([HostFilterRule].self, forKey: .rules) ?? d.rules,
+            manualOverrides: try c.decodeIfPresent([String: ManualHostOverride].self, forKey: .manualOverrides) ?? d.manualOverrides,
+            customGroups: try c.decodeIfPresent([String: String].self, forKey: .customGroups) ?? d.customGroups,
+            autoConnectWhenNoIncludeRules: try c.decodeIfPresent(Bool.self, forKey: .autoConnectWhenNoIncludeRules) ?? d.autoConnectWhenNoIncludeRules,
+            idleThreshold: try c.decodeIfPresent(IdleThreshold.self, forKey: .idleThreshold) ?? d.idleThreshold,
+            showMenuBarExtra: try c.decodeIfPresent(Bool.self, forKey: .showMenuBarExtra) ?? d.showMenuBarExtra,
+            freeGPUWatch: try? c.decodeIfPresent(FreeGPUWatch.self, forKey: .freeGPUWatch),
+            notifySlurmJobs: (try? c.decodeIfPresent(Bool.self, forKey: .notifySlurmJobs)) ?? d.notifySlurmJobs
+        )
     }
 
     public static var defaultRules: [HostFilterRule] {

@@ -26,9 +26,10 @@ The owner's standing instructions are:
 | Path | What it is |
 | --- | --- |
 | `Package.swift` | SwiftPM manifest. Swift tools 6.0, macOS 14+. No external dependencies. |
-| `Sources/GTopCore/` | Library with all logic: SSH config parsing (`SSHConfigParser`), filter rules (`FilterRuleEngine`), the `ssh` subprocess wrapper (`SSHClient`), `nvidia-smi` and Slurm parsers, models, settings, demo data and the polling store (`ClusterMonitorStore`). |
-| `Sources/GTopApp/` | SwiftUI app target (product `GTop`): window views, components, menu bar (`StatusBarController`), theme. |
-| `Tests/GTopCoreTests/` | Swift Testing (`import Testing`) tests for `GTopCore` only. The app target has no tests. |
+| `Sources/GTopCore/` | Library with all logic: SSH config parsing (`SSHConfigParser`), filter rules (`FilterRuleEngine`), the `ssh` subprocess wrapper (`SSHClient`), `nvidia-smi` and Slurm parsers, models, settings, demo data, the rules for free GPU watches and Slurm job notices (`MonitorAlerts`) and the polling store (`ClusterMonitorStore`). |
+| `Sources/GTopApp/` | SwiftUI app target (product `GTop`): window views, components, menu bar (`StatusBarController`), macOS notifications (`NotificationService`), theme. |
+| `Tests/GTopCoreTests/` | Swift Testing (`import Testing`) tests for `GTopCore` only. The app target has no tests. Store tests use a fake `HostPolling`, never a real `SSHClient`. |
+| `Tests/data/` | Sanitized probe output, shared with gtop-tui's `tests/data`. |
 | `Tests/test_release_tools.py` | Python tests for the release and review scripts. |
 | `VERSION` | The current version (`X.Y.Z`), the single source for local builds. |
 | `scripts/build-app.sh` | Builds the release binary and assembles `dist/GTop.app`. It writes `Info.plist` inline with the version from its first argument (or `VERSION`), generates the icon and ad-hoc signs the bundle. |
@@ -52,7 +53,7 @@ Run these from the repository root. All of them were run on macOS 27 with Xcode 
 
 ```sh
 swift build                          # debug build of GTopCore + GTop, about 15 s clean
-./scripts/test.sh                    # 14 tests in 5 suites; same as `swift test` when Xcode is set up
+./scripts/test.sh                    # 47 tests in 9 suites; same as `swift test` when Xcode is set up
 swift test                           # what CI runs
 python3 -B -m unittest discover -s Tests   # release and review scripts, under a second
 ./scripts/build-app.sh               # release build -> dist/GTop.app (ad-hoc signed), version from VERSION
@@ -68,7 +69,7 @@ Notes:
 - `GTOP_SWIFT_FLAGS` adds extra flags to the `swift build` call in `build-app.sh`.
 - `hdiutil` prints deprecation warnings on macOS 27. They are harmless.
 - Building the DMG locally only checks that packaging works. Don't open the app (see above). Delete `dist/` afterwards if you like; it is gitignored.
-- The tests cover the parsers, the filter rules and `SSHClient` subprocess handling (one test runs a real subprocess with a timeout, about 1.3 s). They don't touch the network or any real SSH config.
+- The tests cover the parsers, the filter rules, watches and job notices, the store, settings upgrades and `SSHClient` subprocess handling (one test runs a real subprocess with a timeout, about 1.3 s, and one runs the probe script with stand-ins for the Slurm commands). They don't touch the network or any real SSH config.
 - **Lint:** there is no linter or formatter configured (no SwiftLint, no swift-format config) and CI doesn't lint. Keep the existing style of the file you edit and make sure `swift build` adds no new warnings.
 
 Every PR needs `swift build` and `./scripts/test.sh` (or `swift test`) to pass locally, and CI must be green. Changes to the Python scripts or the workflows need the Python tests and [actionlint](https://github.com/rhysd/actionlint) to pass. Changes to `scripts/build-app.sh`, `scripts/build-dmg.sh` or `Package.swift` also need `./scripts/build-dmg.sh 9.9.9 && ./scripts/check-dmg-version.sh dist/GTop-9.9.9.dmg 9.9.9` to pass. Add or update tests in `Tests/GTopCoreTests/` for any change to `GTopCore` parsing or rules.

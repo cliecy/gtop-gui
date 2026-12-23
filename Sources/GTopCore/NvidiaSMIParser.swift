@@ -103,7 +103,7 @@ public struct NvidiaSMIParser: Sendable {
       echo "__GTOP_SLURM_JOBS_V2__"
       if ! squeue -h -O "JobID:|,UserName:|,Partition:|,State:|,TimeUsed:|,TimeLimit:|,NodeList:|,Reason:|,tres-alloc:|,tres-per-node:|,tres-per-job:|,NumNodes:|,NumCPUs:|,Name:" 2>/dev/null; then
         echo "__GTOP_SLURM_JOBS_V1__"
-        squeue -h -o "%i|%u|%P|%T|%M|%l|%N|%R|%b|%D|%C|%j" 2>/dev/null || true
+        squeue -h -o "%i|%u|%P|%T|%M|%l|%N|%R|%b|%D|%C|%j" 2>/dev/null || echo "__GTOP_SLURM_JOBS_FAILED__"
       fi
     fi
     if [ $HAS_SMI -eq 1 ]; then
@@ -150,6 +150,7 @@ public struct NvidiaSMIParser: Sendable {
         var slurmJobsV2Lines: [String] = []
         var slurmJobsV1Lines: [String] = []
         var smiReturnCode: Int?
+        var slurmJobsFailed = false
 
         for rawLine in lines {
             let line = rawLine.trimmingCharacters(in: CharacterSet.newlines)
@@ -172,7 +173,12 @@ public struct NvidiaSMIParser: Sendable {
             case "__GTOP_SLURM_NODES__": section = .slurmNodes; continue
             case "__GTOP_SLURM_SINFO__": section = .slurmSinfo; continue
             case "__GTOP_SLURM_JOBS_V2__": section = .slurmJobsV2; continue
-            case "__GTOP_SLURM_JOBS_V1__": section = .slurmJobsV1; continue
+            case "__GTOP_SLURM_JOBS_V1__":
+                // The first squeue call failed, so whatever it printed is not the whole queue.
+                slurmJobsV2Lines = []
+                section = .slurmJobsV1
+                continue
+            case "__GTOP_SLURM_JOBS_FAILED__": slurmJobsFailed = true; continue
             case "__GTOP_GPUS__": section = .gpus; continue
             case "__GTOP_PROCS__": section = .computeProcs; continue
             case "__GTOP_GPROCS__": section = .graphicsProcs; continue
@@ -208,7 +214,8 @@ public struct NvidiaSMIParser: Sendable {
                 sinfoNodeFallbackLines: slurmSinfoLines,
                 partitionLines: slurmPartitionLines,
                 jobsV2Lines: slurmJobsV2Lines,
-                jobsV1Lines: slurmJobsV1Lines
+                jobsV1Lines: slurmJobsV1Lines,
+                jobsComplete: !slurmJobsFailed
             )
             // Treat as an active Slurm cluster if at least one node or partition was returned
             if !parsed.nodes.isEmpty || !parsed.partitions.isEmpty {

@@ -9,13 +9,21 @@ public struct SlurmParser: Sendable {
         sinfoNodeFallbackLines: [String],
         partitionLines: [String],
         jobsV2Lines: [String],
-        jobsV1Lines: [String]
+        jobsV1Lines: [String],
+        jobsComplete: Bool = true
     ) -> SlurmClusterSnapshot {
         var nodes: [SlurmNodeMetric]
+        // Nodes whose allocated GPUs Slurm doesn't report. They are inferred from the running jobs.
+        var unreportedNodes: Set<String> = []
         if !scontrolNodeLines.isEmpty {
-            nodes = scontrolNodeLines.compactMap(parseScontrolNodeLine)
+            nodes = scontrolNodeLines.compactMap { line in
+                guard let node = parseScontrolNodeLine(line) else { return nil }
+                if node.totalGPUs > 0 && !reportsAllocatedGPUs(line) { unreportedNodes.insert(node.name) }
+                return node
+            }
         } else {
             nodes = parseSinfoNodeFallback(sinfoNodeFallbackLines)
+            unreportedNodes = Set(nodes.filter { $0.totalGPUs > 0 }.map(\.name))
         }
 
         let jobs: [SlurmJobMetric]
@@ -25,9 +33,8 @@ public struct SlurmParser: Sendable {
             jobs = jobsV1Lines.compactMap(parseJobV1Line)
         }
 
-        // If nodes came from sinfo fallback without allocated GPU counts, infer allocated GPUs from running jobs
-        if scontrolNodeLines.isEmpty && !jobs.isEmpty {
-            nodes = enrichFallbackNodesWithJobs(nodes: nodes, jobs: jobs)
+        if !unreportedNodes.isEmpty {
+            nodes = inferAllocatedGPUs(nodes: nodes, only: unreportedNodes, jobs: jobs)
         }
 
         nodes.sort { lhs, rhs in
@@ -52,11 +59,20 @@ public struct SlurmParser: Sendable {
             currentUser: currentUser,
             nodes: nodes,
             partitions: partitions,
-            jobs: sortedJobs
+            jobs: sortedJobs,
+            jobsComplete: jobsComplete
         )
     }
 
     // MARK: - scontrol show node -o Parser
+
+    /// Clusters that track GPUs only via `Gres=` have no GPUs in CfgTRES/AllocTRES and no GresUsed.
+    private func reportsAllocatedGPUs(_ line: String) -> Bool {
+        let kv = parseKeyValuePairs(line)
+        return kv["GresUsed"] != nil
+            || parseTRESGPUs(kv["CfgTRES"] ?? "").total > 0
+            || parseTRESGPUs(kv["AllocTRES"] ?? "").total > 0
+    }
 
     func parseScontrolNodeLine(_ line: String) -> SlurmNodeMetric? {
         let kv = parseKeyValuePairs(line)
@@ -177,6 +193,9 @@ public struct SlurmParser: Sendable {
                 gpuType: primaryType,
                 totalGPUs: gres.total,
                 allocatedGPUs: 0,
+                gpuBreakdown: gres.typed.keys.sorted().map {
+                    SlurmGPUTypeCount(type: formatGPUType($0), total: gres.typed[$0] ?? 0, allocated: 0)
+                },
                 cpusAllocated: cpusAlloc,
                 cpusTotal: cpusTot,
                 cpuLoad: load,
@@ -205,8 +224,9 @@ public struct SlurmParser: Sendable {
         }
     }
 
-    private func enrichFallbackNodesWithJobs(
+    private func inferAllocatedGPUs(
         nodes: [SlurmNodeMetric],
+        only names: Set<String>,
         jobs: [SlurmJobMetric]
     ) -> [SlurmNodeMetric] {
         var allocPerNode: [String: Int] = [:]
@@ -218,6 +238,7 @@ public struct SlurmParser: Sendable {
             }
         }
         return nodes.map { node in
+            guard names.contains(node.name) else { return node }
             let inferred = min(node.totalGPUs, allocPerNode[node.name] ?? (node.stateCategory == .allocated ? node.totalGPUs : 0))
             return SlurmNodeMetric(
                 name: node.name,
@@ -228,7 +249,9 @@ public struct SlurmParser: Sendable {
                 gpuType: node.gpuType,
                 totalGPUs: node.totalGPUs,
                 allocatedGPUs: inferred,
-                gpuBreakdown: node.gpuBreakdown,
+                gpuBreakdown: node.gpuBreakdown.count == 1
+                    ? node.gpuBreakdown.map { SlurmGPUTypeCount(type: $0.type, total: $0.total, allocated: inferred) }
+                    : node.gpuBreakdown,
                 cpusAllocated: node.cpusAllocated,
                 cpusTotal: node.cpusTotal,
                 cpuLoad: node.cpuLoad,
@@ -627,7 +650,8 @@ public struct SlurmParser: Sendable {
 
     private func classifyNodeState(_ raw: String) -> SlurmNodeStateCategory {
         let upper = raw.uppercased()
-        if upper.contains("DOWN") || upper.contains("FAIL") || upper.contains("NOT_RESPONDING") || upper.contains("POWERED_DOWN") {
+        // Slurm marks a node that doesn't respond with a trailing "*", e.g. "idle*".
+        if upper.contains("*") || upper.contains("DOWN") || upper.contains("FAIL") || upper.contains("NOT_RESPONDING") || upper.contains("POWERED_DOWN") {
             return .down
         }
         if upper.contains("DRAIN") || upper.contains("MAINT") || upper.contains("RESERVED") || upper.contains("RESV") {

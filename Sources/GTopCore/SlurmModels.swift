@@ -194,6 +194,18 @@ public enum SlurmJobState: Hashable, Codable, Sendable {
         if case .pending = self { return true }
         return false
     }
+
+    private static let finishedStates: Set<String> = [
+        "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL",
+        "PREEMPTED", "BOOT_FAIL", "DEADLINE", "REVOKED",
+        "CD", "F", "CA", "TO", "OOM", "NF", "PR", "BF", "DL", "RV"
+    ]
+
+    /// The job is over, even if Slurm still lists it for a moment.
+    public var isFinished: Bool {
+        if case .other(let raw) = self { return Self.finishedStates.contains(raw.uppercased()) }
+        return false
+    }
 }
 
 public struct SlurmJobMetric: Identifiable, Hashable, Codable, Sendable {
@@ -286,17 +298,21 @@ public struct SlurmClusterSnapshot: Hashable, Codable, Sendable {
     public let nodes: [SlurmNodeMetric]
     public let partitions: [SlurmPartitionSummary]
     public let jobs: [SlurmJobMetric]
+    /// False when `squeue` failed: a missing job then doesn't mean it ended.
+    public let jobsComplete: Bool
 
     public init(
         currentUser: String?,
         nodes: [SlurmNodeMetric],
         partitions: [SlurmPartitionSummary],
-        jobs: [SlurmJobMetric]
+        jobs: [SlurmJobMetric],
+        jobsComplete: Bool = true
     ) {
         self.currentUser = currentUser
         self.nodes = nodes
         self.partitions = partitions
         self.jobs = jobs
+        self.jobsComplete = jobsComplete
     }
 
     public var gpuNodes: [SlurmNodeMetric] {

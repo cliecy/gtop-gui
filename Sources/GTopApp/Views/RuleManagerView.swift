@@ -4,6 +4,7 @@ import SwiftUI
 
 struct RuleManagerView: View {
     @Bindable var store: ClusterMonitorStore
+    let notifications: NotificationService
     @Environment(\.dismiss) private var dismiss
 
     @State private var activeTab: Int = 0
@@ -465,6 +466,23 @@ struct RuleManagerView: View {
                         set: { val in store.updateSettings { $0.showMenuBarExtra = val } }
                     )
                 )
+
+                Toggle(
+                    "我的 Slurm 作业开始或结束时通知我",
+                    isOn: Binding(
+                        get: { store.settings.notifySlurmJobs },
+                        set: { on in
+                            store.setSlurmJobNotices(on)
+                            if on { notifications.requestPermission() }
+                        }
+                    )
+                )
+                if store.settings.notifySlurmJobs && notifications.isBlocked {
+                    NotificationsBlockedRow(
+                        text: "GTop 的系统通知未开启，现在收不到作业通知。",
+                        notifications: notifications
+                    )
+                }
             }
         }
         .formStyle(.grouped)

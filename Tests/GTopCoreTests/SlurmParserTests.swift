@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import GTopCore
 
@@ -110,5 +111,91 @@ struct SlurmParserTests {
         #expect(slurm.allocatedGPUs == 2)
         #expect(slurm.freeGPUs == 6)
         #expect(slurm.myJobs.count == 1)
+    }
+
+    /// Same file as gtop-tui's tests/data, so both versions are checked against the same cluster.
+    @Test("Gres-only cluster: allocated GPUs come from the running jobs when TRES has none")
+    func gresOnlyCluster() throws {
+        let slurm = try #require(try parser.parse(output: fixture("slurm_scontrol_no_gres_tres.txt")).slurm)
+        let node01 = try #require(slurm.nodes.first { $0.name == "hpc-node01" })
+        #expect(node01.totalGPUs == 2)
+        #expect(node01.allocatedGPUs == 2)
+        #expect(node01.freeGPUs == 0)
+        #expect(node01.gpuBreakdown.map(\.free) == [0])
+        let node05 = try #require(slurm.nodes.first { $0.name == "hpc-node05" })
+        #expect(node05.allocatedGPUs == 8)
+        #expect(node05.stateCategory == .draining)
+        #expect(node05.freeGPUs == 0)
+        #expect(slurm.totalGPUs == 10)
+        #expect(slurm.allocatedGPUs == 10)
+        #expect(slurm.freeGPUs == 0)
+    }
+
+    @Test("Gres-only cluster with a failed squeue is not an empty queue")
+    func gresOnlyWithoutQueue() throws {
+        let text = try fixture("slurm_scontrol_no_gres_tres.txt")
+        let head = text.components(separatedBy: "__GTOP_SLURM_JOBS_V2__")[0]
+        let failed = head + "__GTOP_SLURM_JOBS_V2__\n__GTOP_SLURM_JOBS_V1__\n__GTOP_SLURM_JOBS_FAILED__\n__GTOP_END__\n"
+        let slurm = try #require(try parser.parse(output: failed).slurm)
+        #expect(!slurm.jobsComplete)
+    }
+
+    @Test("Output without the end marker is a failed sample")
+    func cutOffOutput() throws {
+        let text = try fixture("slurm_scontrol_no_gres_tres.txt")
+        #expect(!SSHClient.isCutOff(text))
+        #expect(SSHClient.isCutOff(text.components(separatedBy: "90002|")[0]))
+        #expect(!SSHClient.isCutOff("__GTOP_ERR__:NO_NVIDIA_SMI"))
+    }
+
+    @Test("A node that doesn't respond (sinfo's trailing *) has no schedulable GPUs")
+    func unresponsiveNode() throws {
+        let output = """
+        __GTOP_SLURM_PRESENT__
+        __GTOP_SLURM_SINFO__
+        node01|gpu*|idle*|gpu:v100:4|0/0/32/32|256000|N/A
+        __GTOP_END__
+        """
+        let slurm = try #require(try parser.parse(output: output).slurm)
+        #expect(slurm.totalGPUs == 4)
+        #expect(slurm.freeGPUs == 0)
+        #expect(slurm.partitions.first?.gpuTypes == ["V100"])
+    }
+
+    /// Runs the real probe script with stand-ins for the Slurm commands.
+    @Test("Probe script tells an empty queue from a failed squeue", arguments: [
+        ("exit 0", true, 0),
+        ("exit 1", false, 0),
+        ("case \"$2\" in -O) echo '9|half'; exit 1;; *) echo '5|me|p|RUNNING|1:00|1:00|node01|None|gpu:2|1|4|x';; esac", true, 1)
+    ])
+    func probeScript(squeue: String, complete: Bool, jobCount: Int) async throws {
+        let dir = NSTemporaryDirectory() + "gtop-tests-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let tools = [
+            "sinfo": "echo 'p*|up|infinite'",
+            "scontrol": "echo 'NodeName=node01 Gres=gpu:4 CfgTRES=cpu=4,gres/gpu=4 AllocTRES= State=IDLE Partitions=p'",
+            "squeue": squeue,
+            "nvidia-smi": "exit 9"
+        ]
+        for (name, body) in tools {
+            FileManager.default.createFile(
+                atPath: "\(dir)/\(name)", contents: Data("#!/bin/sh\n\(body)\n".utf8), attributes: [.posixPermissions: 0o755]
+            )
+        }
+        let script = "\(dir)/probe.sh"
+        try NvidiaSMIParser.remoteProbeScript.write(toFile: script, atomically: true, encoding: .utf8)
+        let result = try await SSHClient(workDirectory: "\(dir)/work").runSubprocess(
+            executablePath: "/usr/bin/env",
+            arguments: ["PATH=\(dir):/usr/bin:/bin", "/bin/sh", script],
+            stdinFilePath: nil, timeoutSeconds: 10
+        )
+        let slurm = try #require(try parser.parse(output: String(decoding: result.stdout, as: UTF8.self)).slurm)
+        #expect(slurm.jobsComplete == complete)
+        #expect(slurm.jobs.count == jobCount)
+    }
+
+    private func fixture(_ name: String) throws -> String {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: tests.appendingPathComponent("data/\(name)"), encoding: .utf8)
     }
 }
