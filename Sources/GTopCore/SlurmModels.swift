@@ -298,25 +298,21 @@ public struct SlurmClusterSnapshot: Hashable, Codable, Sendable {
     public let nodes: [SlurmNodeMetric]
     public let partitions: [SlurmPartitionSummary]
     public let jobs: [SlurmJobMetric]
-    /// False when `squeue` failed or was cut off: a missing job then doesn't mean it ended.
+    /// False when `squeue` failed: a missing job then doesn't mean it ended.
     public let jobsComplete: Bool
-    /// False when allocated GPUs had to be inferred from an incomplete job list.
-    public let allocationsKnown: Bool
 
     public init(
         currentUser: String?,
         nodes: [SlurmNodeMetric],
         partitions: [SlurmPartitionSummary],
         jobs: [SlurmJobMetric],
-        jobsComplete: Bool = true,
-        allocationsKnown: Bool = true
+        jobsComplete: Bool = true
     ) {
         self.currentUser = currentUser
         self.nodes = nodes
         self.partitions = partitions
         self.jobs = jobs
         self.jobsComplete = jobsComplete
-        self.allocationsKnown = allocationsKnown
     }
 
     public var gpuNodes: [SlurmNodeMetric] {

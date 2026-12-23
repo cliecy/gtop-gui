@@ -22,17 +22,13 @@ public struct NvidiaSMIParseResult: Sendable {
     public let remoteUsername: String?
     public let gpus: [GPUMetric]
     public let slurm: SlurmClusterSnapshot?
-    /// False when the connection broke before the probe script finished.
-    public let isComplete: Bool
 
     public init(
         remoteHostname: String?,
         remoteUsername: String? = nil,
         gpus: [GPUMetric],
-        slurm: SlurmClusterSnapshot? = nil,
-        isComplete: Bool = true
+        slurm: SlurmClusterSnapshot? = nil
     ) {
-        self.isComplete = isComplete
         self.remoteHostname = remoteHostname
         self.remoteUsername = remoteUsername
         self.gpus = gpus
@@ -155,7 +151,6 @@ public struct NvidiaSMIParser: Sendable {
         var slurmJobsV1Lines: [String] = []
         var smiReturnCode: Int?
         var slurmJobsFailed = false
-        var reachedEnd = false
 
         for rawLine in lines {
             let line = rawLine.trimmingCharacters(in: CharacterSet.newlines)
@@ -188,7 +183,7 @@ public struct NvidiaSMIParser: Sendable {
             case "__GTOP_PROCS__": section = .computeProcs; continue
             case "__GTOP_GPROCS__": section = .graphicsProcs; continue
             case "__GTOP_PS__": section = .ps; continue
-            case "__GTOP_END__": reachedEnd = true; section = .none; continue
+            case "__GTOP_END__": section = .none; continue
             default: break
             }
 
@@ -220,7 +215,7 @@ public struct NvidiaSMIParser: Sendable {
                 partitionLines: slurmPartitionLines,
                 jobsV2Lines: slurmJobsV2Lines,
                 jobsV1Lines: slurmJobsV1Lines,
-                jobsComplete: reachedEnd && !slurmJobsFailed
+                jobsComplete: !slurmJobsFailed
             )
             // Treat as an active Slurm cluster if at least one node or partition was returned
             if !parsed.nodes.isEmpty || !parsed.partitions.isEmpty {
@@ -275,8 +270,7 @@ public struct NvidiaSMIParser: Sendable {
                 remoteHostname: metaLines.first,
                 remoteUsername: remoteUser,
                 gpus: gpus,
-                slurm: slurmSnapshot,
-                isComplete: reachedEnd
+                slurm: slurmSnapshot
             )
         }
 
@@ -306,8 +300,7 @@ public struct NvidiaSMIParser: Sendable {
             remoteHostname: metaLines.first,
             remoteUsername: remoteUser,
             gpus: gpus,
-            slurm: nil,
-            isComplete: reachedEnd
+            slurm: nil
         )
     }
 

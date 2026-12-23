@@ -156,7 +156,7 @@ struct ClusterMonitorStoreTests {
         #expect(poller.polled.count >= 3, "The sample from before the pause must not count")
     }
 
-    @Test("Job notices are off by default and start with a baseline when turned on")
+    @Test("Job notices are off by default, and a lost connection starts a new baseline")
     func jobNotices() async {
         #expect(!store.settings.notifySlurmJobs)
         poller.enqueue("picked", jobs(["1": .pending]), jobs(["1": .running]), jobs(["1": .running]), jobs([:]), nil, jobs(["2": .pending]), jobs(["2": .running]))

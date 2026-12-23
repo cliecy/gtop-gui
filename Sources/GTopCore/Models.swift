@@ -235,8 +235,6 @@ public struct HostPollSnapshot: Sendable {
     public let slurm: SlurmClusterSnapshot?
     public let latencyMs: Int
     public let timestamp: Date
-    /// False when the output was cut off, so missing GPUs, processes or jobs prove nothing.
-    public let isComplete: Bool
 
     public init(
         remoteHostname: String?,
@@ -244,10 +242,8 @@ public struct HostPollSnapshot: Sendable {
         gpus: [GPUMetric],
         slurm: SlurmClusterSnapshot? = nil,
         latencyMs: Int,
-        timestamp: Date = Date(),
-        isComplete: Bool = true
+        timestamp: Date = Date()
     ) {
-        self.isComplete = isComplete
         self.remoteHostname = remoteHostname
         self.remoteUsername = remoteUsername
         self.gpus = gpus

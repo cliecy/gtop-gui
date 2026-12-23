@@ -35,7 +35,7 @@ public final class ClusterMonitorStore {
 
     private var watchTracker = FreeGPUWatchTracker()
     private var jobTracker = SlurmJobTracker()
-    /// Polls started before the last wake, resume or mode switch are stale and never raise alerts
+    /// Polls started before the last wake or mode switch are stale and never raise alerts
     private var alertEpoch = 0
     @ObservationIgnored private var backgroundActivity: NSObjectProtocol?
 
@@ -192,7 +192,7 @@ public final class ClusterMonitorStore {
 
     public func startFreeGPUWatch(_ watch: FreeGPUWatch) {
         freeGPUHit = nil
-        watchTracker.reset()
+        watchTracker = FreeGPUWatchTracker()
         setFreeGPUWatch(watch)
     }
 
@@ -205,7 +205,6 @@ public final class ClusterMonitorStore {
     }
 
     public func setSlurmJobNotices(_ enabled: Bool) {
-        jobTracker.reset()
         settings.notifySlurmJobs = enabled
         settingsStore.save(settings)
         syncBackgroundActivity()
@@ -278,10 +277,10 @@ public final class ClusterMonitorStore {
             freeGPUHit = hit
             onAlert?(.freeGPU(hit))
         }
-        if settings.notifySlurmJobs, let slurm = snapshot.slurm {
-            for notice in jobTracker.observe(slurm, host: alias) {
-                onAlert?(.slurmJobs(notice))
-            }
+        // Tracked even while switched off, so switching on needs no new baseline.
+        let notices = snapshot.slurm.map { jobTracker.observe($0, host: alias) } ?? []
+        if settings.notifySlurmJobs {
+            for notice in notices { onAlert?(.slurmJobs(notice)) }
         }
     }
 
@@ -340,6 +339,7 @@ public final class ClusterMonitorStore {
         hostStates = [:]
         inFlightHosts.removeAll()
         demoWatch = nil
+        watchTracker = FreeGPUWatchTracker()
         freeGPUHit = nil
         resetAlertHistory()
         syncBackgroundActivity()
@@ -539,7 +539,8 @@ public final class ClusterMonitorStore {
 
     public func togglePause() {
         isPaused.toggle()
-        resetAlertHistory()
+        // A sample from before the pause is too old to be the first of two in a row.
+        watchTracker.reset()
         syncBackgroundActivity()
         if !isPaused {
             Task { await refreshAllNow() }
@@ -771,7 +772,7 @@ public final class ClusterMonitorStore {
         hostStates[alias] = updated
 
         guard epoch == alertEpoch else { return }
-        if case .success(let snapshot) = result, snapshot.isComplete {
+        if case .success(let snapshot) = result {
             raiseAlerts(for: snapshot, host: alias)
         } else {
             resetAlertHistory(host: alias)

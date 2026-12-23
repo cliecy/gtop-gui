@@ -60,8 +60,7 @@ public struct SlurmParser: Sendable {
             nodes: nodes,
             partitions: partitions,
             jobs: sortedJobs,
-            jobsComplete: jobsComplete,
-            allocationsKnown: jobsComplete || unreportedNodes.isEmpty
+            jobsComplete: jobsComplete
         )
     }
 
@@ -194,6 +193,9 @@ public struct SlurmParser: Sendable {
                 gpuType: primaryType,
                 totalGPUs: gres.total,
                 allocatedGPUs: 0,
+                gpuBreakdown: gres.typed.keys.sorted().map {
+                    SlurmGPUTypeCount(type: formatGPUType($0), total: gres.typed[$0] ?? 0, allocated: 0)
+                },
                 cpusAllocated: cpusAlloc,
                 cpusTotal: cpusTot,
                 cpuLoad: load,

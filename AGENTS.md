@@ -53,7 +53,7 @@ Run these from the repository root. All of them were run on macOS 27 with Xcode 
 
 ```sh
 swift build                          # debug build of GTopCore + GTop, about 15 s clean
-./scripts/test.sh                    # 46 tests in 9 suites; same as `swift test` when Xcode is set up
+./scripts/test.sh                    # 47 tests in 9 suites; same as `swift test` when Xcode is set up
 swift test                           # what CI runs
 python3 -B -m unittest discover -s Tests   # release and review scripts, under a second
 ./scripts/build-app.sh               # release build -> dist/GTop.app (ad-hoc signed), version from VERSION

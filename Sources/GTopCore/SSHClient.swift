@@ -117,6 +117,10 @@ public final class SSHClient: HostPolling {
             throw SSHClientError.connectionFailed(cleaned)
         }
 
+        if Self.isCutOff(stdout) {
+            throw SSHClientError.connectionFailed("采集中途断开，输出不完整")
+        }
+
         let parsed = try parser.parse(output: stdout)
         return HostPollSnapshot(
             remoteHostname: parsed.remoteHostname,
@@ -124,8 +128,7 @@ public final class SSHClient: HostPolling {
             gpus: parsed.gpus,
             slurm: parsed.slurm,
             latencyMs: elapsedMs,
-            timestamp: Date(),
-            isComplete: parsed.isComplete
+            timestamp: Date()
         )
     }
 
@@ -212,6 +215,11 @@ public final class SSHClient: HostPolling {
             throw SSHClientError.nodeAccessDenied(node: nodeName, detail: Self.summarizeSSHStderr(allStderr, exitCode: 255))
         }
         throw lastError ?? SSHClientError.connectionFailed("无法连接到计算节点 \(nodeName)")
+    }
+
+    /// The connection broke half way. Missing jobs or processes would otherwise read as "none".
+    static func isCutOff(_ stdout: String) -> Bool {
+        stdout.contains("__GTOP_") && !stdout.contains("__GTOP_END__") && !stdout.contains("__GTOP_ERR__")
     }
 
     /// Looks at the whole output: the reason is often followed by a plain "Connection closed" line.

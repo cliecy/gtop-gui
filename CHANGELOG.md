@@ -11,6 +11,7 @@ This is a major version because of the size of the update. Nothing breaks: hosts
 - GTop keeps monitoring in the menu bar after you close the main window. Before, closing the window quit the app.
 - After the Mac wakes from sleep, GTop drops the dead SSH connections and reconnects.
 - Slurm clusters that track GPUs only through `Gres=` no longer show GPUs in use as free.
+- When a connection breaks halfway through a refresh, the host now shows an error instead of partial data that looks normal.
 - Slurm nodes that don't respond (`idle*` in `sinfo`) no longer count as free.
 - When a cluster refuses a live `nvidia-smi` on a compute node, the message now gives the real reason (such as `pam_slurm_adopt`) instead of "Connection closed".
 - Deselecting a host now closes its SSH connection at once. Before, it could stay open for up to 90 seconds. Quitting GTop closes all connections as well.
@@ -83,6 +84,7 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 - 关闭主窗口后，GTop 会继续在菜单栏监控。以前关闭窗口就会退出 App。
 - Mac 从睡眠中唤醒后，GTop 会丢弃失效的 SSH 连接并重新连接。
 - 只通过 `Gres=` 记录 GPU 的 Slurm 集群，不再把使用中的 GPU 显示为空闲。
+- 采集中途断开时，主机会显示异常，不再把不完整的数据当作正常结果。
 - 没有响应的 Slurm 节点（`sinfo` 中的 `idle*`）不再算作空闲。
 - 集群拒绝在计算节点上实时运行 `nvidia-smi` 时，提示会给出真正的原因（例如 `pam_slurm_adopt`），而不是「Connection closed」。
 - 取消勾选主机后会立即断开它的 SSH 连接，以前最多可能保留 90 秒。退出 GTop 时也会断开所有连接。

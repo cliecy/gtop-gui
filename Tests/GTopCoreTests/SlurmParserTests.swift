@@ -129,26 +129,23 @@ struct SlurmParserTests {
         #expect(slurm.totalGPUs == 10)
         #expect(slurm.allocatedGPUs == 10)
         #expect(slurm.freeGPUs == 0)
-        #expect(slurm.allocationsKnown)
     }
 
-    @Test("Gres-only cluster with a failed squeue: free GPUs are marked as unknown")
+    @Test("Gres-only cluster with a failed squeue is not an empty queue")
     func gresOnlyWithoutQueue() throws {
         let text = try fixture("slurm_scontrol_no_gres_tres.txt")
         let head = text.components(separatedBy: "__GTOP_SLURM_JOBS_V2__")[0]
         let failed = head + "__GTOP_SLURM_JOBS_V2__\n__GTOP_SLURM_JOBS_V1__\n__GTOP_SLURM_JOBS_FAILED__\n__GTOP_END__\n"
         let slurm = try #require(try parser.parse(output: failed).slurm)
         #expect(!slurm.jobsComplete)
-        #expect(!slurm.allocationsKnown)
     }
 
-    @Test("Output cut off before the end marker is incomplete")
+    @Test("Output without the end marker is a failed sample")
     func cutOffOutput() throws {
         let text = try fixture("slurm_scontrol_no_gres_tres.txt")
-        #expect(try parser.parse(output: text).isComplete)
-        let cut = try parser.parse(output: text.components(separatedBy: "90002|")[0])
-        #expect(!cut.isComplete)
-        #expect(cut.slurm?.jobsComplete == false)
+        #expect(!SSHClient.isCutOff(text))
+        #expect(SSHClient.isCutOff(text.components(separatedBy: "90002|")[0]))
+        #expect(!SSHClient.isCutOff("__GTOP_ERR__:NO_NVIDIA_SMI"))
     }
 
     @Test("A node that doesn't respond (sinfo's trailing *) has no schedulable GPUs")
@@ -162,6 +159,7 @@ struct SlurmParserTests {
         let slurm = try #require(try parser.parse(output: output).slurm)
         #expect(slurm.totalGPUs == 4)
         #expect(slurm.freeGPUs == 0)
+        #expect(slurm.partitions.first?.gpuTypes == ["V100"])
     }
 
     /// Runs the real probe script with stand-ins for the Slurm commands.

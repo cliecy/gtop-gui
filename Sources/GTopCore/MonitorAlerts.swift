@@ -75,7 +75,7 @@ public struct FreeGPUHit: Hashable, Sendable {
     public let hostAlias: String
     /// Set for Slurm compute nodes; `hostAlias` is then the login node.
     public let nodeName: String?
-    /// GPU numbers for `CUDA_VISIBLE_DEVICES`. Empty for Slurm nodes, where Slurm assigns the GPUs.
+    /// As many GPU numbers as the watch asked for. Empty for Slurm nodes, where Slurm assigns the GPUs.
     public let gpuIndices: [Int]
     public let freeCount: Int
     public let model: String
@@ -91,7 +91,8 @@ public struct FreeGPUHit: Hashable, Sendable {
 
     public var detail: String {
         if nodeName != nil { return "\(model) · Slurm 集群 \(hostAlias)" }
-        return "GPU \(gpuIndices.map(String.init).joined(separator: ", ")) · \(model)"
+        let label = freeCount > gpuIndices.count ? "建议使用 GPU" : "GPU"
+        return "\(label) \(gpuIndices.map(String.init).joined(separator: ", ")) · \(model)"
     }
 
     /// Titles of the notification's copy button: for hosts, and for Slurm nodes.
@@ -151,15 +152,24 @@ public enum MonitorAlert: Hashable, Sendable {
 // MARK: - Trackers
 
 /// Decides when a watch fires: the condition must hold in two consecutive good samples of one host.
+/// On a Slurm cluster every compute node is its own host. Same rules as gtop-tui's `watch.py`.
 struct FreeGPUWatchTracker {
     private static let requiredSamples = 2
     /// Alias -> place ("" for the host itself, else the Slurm node name) -> consecutive samples.
     private var streaks: [String: [String: Int]] = [:]
+    private var lastIdle: [String: Set<Int>] = [:]
+    private var slurmHosts: Set<String> = []
 
-    mutating func reset() { streaks = [:] }
+    mutating func reset() {
+        streaks = [:]
+        lastIdle = [:]
+    }
 
-    /// Also the way to report a failed, incomplete or stale sample.
-    mutating func reset(host alias: String) { streaks[alias] = nil }
+    /// Also the way to report a failed or stale sample.
+    mutating func reset(host alias: String) {
+        streaks[alias] = nil
+        lastIdle[alias] = nil
+    }
 
     mutating func observe(
         _ sample: HostPollSnapshot,
@@ -167,7 +177,16 @@ struct FreeGPUWatchTracker {
         watch: FreeGPUWatch,
         threshold: IdleThreshold
     ) -> FreeGPUHit? {
-        guard sample.isComplete, watch.covers(host: alias) else {
+        guard watch.covers(host: alias) else { return nil }
+        if let slurm = sample.slurm {
+            slurmHosts.insert(alias)
+            // Some allocations are only visible through squeue.
+            guard slurm.jobsComplete else {
+                reset(host: alias)
+                return nil
+            }
+        } else if slurmHosts.contains(alias) {
+            // Slurm didn't answer: its GPUs may be allocated but still quiet.
             reset(host: alias)
             return nil
         }
@@ -175,23 +194,26 @@ struct FreeGPUWatchTracker {
         let previous = streaks[alias] ?? [:]
         var current: [String: Int] = [:]
 
-        let idle = watch.matchingIdleGPUs(in: sample.gpus, threshold: threshold)
+        let nodes = sample.slurm?.gpuNodes ?? []
+        let idle = nodes.isEmpty ? watch.matchingIdleGPUs(in: sample.gpus, threshold: threshold) : []
         if idle.count >= wanted {
             current[""] = (previous[""] ?? 0) + 1
         }
-        var freeNodes: [(node: SlurmNodeMetric, free: Int)] = []
-        if let slurm = sample.slurm, slurm.allocationsKnown {
-            freeNodes = slurm.gpuNodes
-                .map { (node: $0, free: watch.freeGPUs(on: $0)) }
-                .filter { $0.free >= wanted }
-            for item in freeNodes {
-                current[item.node.name] = (previous[item.node.name] ?? 0) + 1
-            }
+        let freeNodes = nodes
+            .map { (node: $0, free: watch.freeGPUs(on: $0)) }
+            .filter { $0.free >= wanted }
+        for item in freeNodes {
+            current[item.node.name] = (previous[item.node.name] ?? 0) + 1
         }
         streaks[alias] = current
+        let idleBefore = lastIdle[alias] ?? []
+        lastIdle[alias] = Set(idle.map(\.index))
 
         if (current[""] ?? 0) >= Self.requiredSamples {
-            let indices = idle.map(\.index).sorted()
+            // GPUs that were idle in both samples are the safer pick.
+            let ordered = idle.map(\.index).sorted()
+            let safe = ordered.filter(idleBefore.contains) + ordered.filter { !idleBefore.contains($0) }
+            let indices = safe.prefix(wanted).sorted()
             return FreeGPUHit(
                 hostAlias: alias,
                 nodeName: nil,
@@ -251,9 +273,8 @@ struct SlurmJobTracker {
             if job.state.isFinished {
                 if let before, !before.state.isFinished { ended.append(job) }
             } else if job.state.isRunning {
-                // A task that leaves a pending job array gets its own ID: 123_[0-9] -> 123_0.
-                let origin = before ?? Self.arrayID(key).flatMap { previous[$0] }
-                if origin?.state.isPending == true { started.append(job) }
+                // A job first seen already running gives no notice.
+                if before?.state.isPending == true { started.append(job) }
             }
         }
         let liveArrays = Set(current.keys.compactMap(Self.arrayID))

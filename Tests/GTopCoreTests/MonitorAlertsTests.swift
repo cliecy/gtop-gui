@@ -37,18 +37,18 @@ private func node(
 
 private func queue(
     _ jobs: [SlurmJobMetric], user: String? = "me", complete: Bool = true,
-    nodes: [SlurmNodeMetric] = [], allocationsKnown: Bool = true
+    nodes: [SlurmNodeMetric] = []
 ) -> SlurmClusterSnapshot {
     SlurmClusterSnapshot(
         currentUser: user, nodes: nodes, partitions: [], jobs: jobs,
-        jobsComplete: complete, allocationsKnown: allocationsKnown
+        jobsComplete: complete
     )
 }
 
 private func sample(
-    _ gpus: [GPUMetric] = [], slurm: SlurmClusterSnapshot? = nil, complete: Bool = true
+    _ gpus: [GPUMetric] = [], slurm: SlurmClusterSnapshot? = nil
 ) -> HostPollSnapshot {
-    HostPollSnapshot(remoteHostname: nil, gpus: gpus, slurm: slurm, latencyMs: 1, isComplete: complete)
+    HostPollSnapshot(remoteHostname: nil, gpus: gpus, slurm: slurm, latencyMs: 1)
 }
 
 struct FreeGPUWatchTests {
@@ -69,11 +69,11 @@ struct FreeGPUWatchTests {
         #expect(hit.command == "CUDA_VISIBLE_DEVICES=1,3")
     }
 
-    @Test("Busy, failed and cut-off samples start the count again")
+    @Test("Busy and failed samples start the count again")
     func interruptedStreaks() {
         let watch = FreeGPUWatch(count: 1)
         let free = sample([gpu(0)])
-        for interruption in [sample([gpu(0, idle: false)]), sample([]), sample([gpu(0)], complete: false), nil] {
+        for interruption in [sample([gpu(0, idle: false)]), sample([]), nil] {
             var tracker = FreeGPUWatchTracker()
             #expect(tracker.observe(free, host: "a", watch: watch, threshold: threshold) == nil)
             if let interruption {
@@ -157,13 +157,32 @@ struct FreeGPUWatchTests {
         }
     }
 
-    @Test("Slurm: guessed allocations never fire a watch")
-    func unknownAllocations() {
-        var tracker = FreeGPUWatchTracker()
-        let slurm = queue([], complete: false, nodes: [node("n1", allocated: 0)], allocationsKnown: false)
-        for _ in 0..<3 {
-            #expect(tracker.observe(sample(slurm: slurm), host: "login", watch: FreeGPUWatch(), threshold: threshold) == nil)
+    @Test("Slurm: a sample whose squeue failed, or without any Slurm answer, breaks the streak")
+    func slurmFailures() {
+        let good = sample(slurm: queue([], nodes: [node("n1", allocated: 0)]))
+        let failures = [
+            sample(slurm: queue([], complete: false, nodes: [node("n1", allocated: 0)])),
+            sample([gpu(0)])
+        ]
+        for failure in failures {
+            var tracker = FreeGPUWatchTracker()
+            for step in [good, failure, failure, good] {
+                #expect(tracker.observe(step, host: "login", watch: FreeGPUWatch(), threshold: threshold) == nil)
+            }
+            #expect(tracker.observe(good, host: "login", watch: FreeGPUWatch(), threshold: threshold) != nil)
         }
+    }
+
+    @Test("Names as many GPUs as asked for, those idle in both samples first")
+    func picksSteadyGPUs() throws {
+        var tracker = FreeGPUWatchTracker()
+        let watch = FreeGPUWatch(count: 2)
+        _ = tracker.observe(sample([gpu(0, idle: false), gpu(1), gpu(2), gpu(3)]), host: "a", watch: watch, threshold: threshold)
+        let second = tracker.observe(sample([gpu(0), gpu(1, idle: false), gpu(2), gpu(3)]), host: "a", watch: watch, threshold: threshold)
+        let hit = try #require(second)
+        #expect(hit.freeCount == 3)
+        #expect(hit.command == "CUDA_VISIBLE_DEVICES=2,3")
+        #expect(hit.detail.hasPrefix("建议使用 GPU 2, 3"))
     }
 
     @Test("Slurm: on a node with several models only the wanted one counts")
@@ -221,8 +240,8 @@ struct SlurmJobNoticeTests {
     func jobArrays() {
         var tracker = SlurmJobTracker()
         _ = tracker.observe(queue([job("7_[0-2]", "PENDING")]), host: "a")
-        #expect(kinds(tracker.observe(queue([job("7_0", "RUNNING"), job("7_[1-2]", "PENDING")]), host: "a")) == ["+7_0"])
-        #expect(kinds(tracker.observe(queue([job("7_1", "RUNNING"), job("7_2", "RUNNING")]), host: "a")) == ["+7_1", "+7_2", "-7_0"])
+        #expect(kinds(tracker.observe(queue([job("7_0", "RUNNING"), job("7_[1-2]", "PENDING")]), host: "a")).isEmpty) // first seen running
+        #expect(kinds(tracker.observe(queue([job("7_1", "RUNNING"), job("7_2", "RUNNING")]), host: "a")) == ["-7_0"])
         #expect(kinds(tracker.observe(queue([]), host: "a")) == ["-7_1", "-7_2"])
     }
 
