@@ -10,6 +10,10 @@ final class NotificationService: NSObject {
     /// The user refused notifications, or macOS doesn't let this copy of the app send any.
     private(set) var isBlocked = false
 
+    @ObservationIgnored private var outbox = AlertOutbox()
+    /// macOS has answered a request. Still undecided after that means it doesn't let this app ask.
+    @ObservationIgnored private var hasRequested = false
+
     @ObservationIgnored var onOpen: (@MainActor (SidebarDestination) -> Void)?
 
     private nonisolated static let commandKey = "command"
@@ -42,16 +46,23 @@ final class NotificationService: NSObject {
         guard Self.isAvailable else { return }
         Task {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            refreshPermission(requested: true)
+            hasRequested = true
+            refreshPermission()
         }
     }
 
     /// Never prompts. The user may have changed the permission in System Settings.
-    func refreshPermission(requested: Bool = false) {
+    func refreshPermission() {
         guard Self.isAvailable else { return }
         Task {
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            isBlocked = status == .denied || (requested && status == .notDetermined)
+            isBlocked = status == .denied || (hasRequested && status == .notDetermined)
+            let permission: AlertOutbox.Permission = switch status {
+            case .notDetermined: .undecided
+            case .denied: .denied
+            default: .allowed
+            }
+            outbox.update(permission).forEach(send)
         }
     }
 
@@ -64,6 +75,15 @@ final class NotificationService: NSObject {
 
     func show(_ alert: MonitorAlert) {
         guard Self.isAvailable else { return }
+        let ready = outbox.submit(alert)
+        ready.forEach(send)
+        if ready.isEmpty {
+            // The user may have allowed notifications in System Settings since the last check.
+            refreshPermission()
+        }
+    }
+
+    private func send(_ alert: MonitorAlert) {
         let content = UNMutableNotificationContent()
         content.sound = .default
         switch alert {

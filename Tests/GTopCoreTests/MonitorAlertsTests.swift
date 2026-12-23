@@ -196,6 +196,38 @@ struct FreeGPUWatchTests {
     }
 }
 
+struct AlertOutboxTests {
+    private func alert(_ id: Int) -> MonitorAlert {
+        .slurmJobs(SlurmJobNotice(kind: .ended, hostAlias: "hpc", jobs: [job("\(id)", "RUNNING")]))
+    }
+
+    @Test("A notice raised while the permission prompt is open is sent once, after the user allows it")
+    func allowedLater() {
+        var outbox = AlertOutbox()
+        #expect(outbox.submit(alert(1)).isEmpty)
+        #expect(outbox.update(.undecided).isEmpty)
+        #expect(outbox.submit(alert(2)).isEmpty)
+        #expect(outbox.update(.allowed) == [alert(1), alert(2)])
+        #expect(outbox.update(.allowed).isEmpty)
+        #expect(outbox.submit(alert(3)) == [alert(3)])
+    }
+
+    @Test("A refusal discards held notices, so allowing them much later doesn't bring them back")
+    func refused() {
+        var outbox = AlertOutbox()
+        #expect(outbox.submit(alert(1)).isEmpty)
+        #expect(outbox.update(.denied).isEmpty)
+        #expect(outbox.update(.allowed).isEmpty)
+    }
+
+    @Test("Only the newest notices are held while nobody answers the prompt")
+    func capacity() {
+        var outbox = AlertOutbox()
+        for id in 1...(AlertOutbox.capacity + 2) { #expect(outbox.submit(alert(id)).isEmpty) }
+        #expect(outbox.update(.allowed) == (3...(AlertOutbox.capacity + 2)).map(alert))
+    }
+}
+
 struct SlurmJobNoticeTests {
     private func kinds(_ notices: [SlurmJobNotice]) -> [String] {
         notices.flatMap { n in n.jobs.map { "\(n.kind == .started ? "+" : "-")\($0.jobID)" } }
