@@ -4,12 +4,14 @@ All notable changes to GTop. The English part comes first, the Simplified Chines
 
 ## Unreleased
 
+## 2.0.0 - 2026-12-23
+
 This is a major version because of the size of the update. Nothing breaks: hosts, rules and settings are kept, and upgrading needs no action.
 
-- Wait for a free GPU: on the Idle GPUs page, choose how many GPUs you need on one host, optionally limit it to certain hosts or a GPU model, and click 通知我 (Notify me). GTop sends one macOS notification with the host and GPU numbers, and a button that copies `CUDA_VISIBLE_DEVICES=...`. For Slurm it counts schedulable free GPUs per node and copies an `srun` command.
+- Wait for a free GPU: on the Idle GPUs page, choose how many GPUs you need on one host, optionally limit it to certain hosts or a GPU model, and click 通知我 (Notify me). GTop sends one macOS notification with the host and GPU numbers, and a button that copies `CUDA_VISIBLE_DEVICES=...`. For Slurm it counts schedulable free GPUs per node and copies an `srun` command. Only hosts you already monitor are watched.
 - Slurm job notices: GTop can notify you when one of your jobs starts or ends. Turn it on in the settings under 系统集成 (System integration). It is off by default.
 - GTop keeps monitoring in the menu bar after you close the main window. Before, closing the window quit the app.
-- After the Mac wakes from sleep, GTop drops the dead SSH connections and reconnects.
+- After the Mac wakes from sleep, GTop reconnects to your hosts right away instead of waiting on dead SSH connections.
 - Slurm clusters that track GPUs only through `Gres=` no longer show GPUs in use as free.
 - When a connection breaks halfway through a refresh, the host now shows an error instead of partial data that looks normal.
 - Slurm nodes that don't respond (`idle*` in `sinfo`) no longer count as free.
@@ -77,12 +79,14 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 
 ## 未发布
 
+## 2.0.0 - 2026-12-23
+
 主版本号升级是因为这次更新较大，没有不兼容的改动：主机、规则和设置都会保留，升级后无需任何操作。
 
-- 等空闲 GPU：在「空闲 GPU」页选择单台主机上需要几张卡，可再限定主机或 GPU 型号，然后点「通知我」。满足条件时 GTop 会发一次系统通知，写明主机和 GPU 编号，并可一键复制 `CUDA_VISIBLE_DEVICES=...`。Slurm 按单个节点的可调度空闲卡计算，复制的是 `srun` 命令。
+- 等空闲 GPU：在「空闲 GPU」页选择单台主机上需要几张卡，可再限定主机或 GPU 型号，然后点「通知我」。满足条件时 GTop 会发一次系统通知，写明主机和 GPU 编号，并可一键复制 `CUDA_VISIBLE_DEVICES=...`。Slurm 按单个节点的可调度空闲卡计算，复制的是 `srun` 命令。只看你已选中监控的主机。
 - Slurm 作业通知：「我的作业」开始运行或结束时可以通知你。在设置的「系统集成」中打开，默认关闭。
 - 关闭主窗口后，GTop 会继续在菜单栏监控。以前关闭窗口就会退出 App。
-- Mac 从睡眠中唤醒后，GTop 会丢弃失效的 SSH 连接并重新连接。
+- Mac 从睡眠中唤醒后，GTop 会马上重新连接主机，不再卡在失效的 SSH 连接上。
 - 只通过 `Gres=` 记录 GPU 的 Slurm 集群，不再把使用中的 GPU 显示为空闲。
 - 采集中途断开时，主机会显示异常，不再把不完整的数据当作正常结果。
 - 没有响应的 Slurm 节点（`sinfo` 中的 `idle*`）不再算作空闲。
