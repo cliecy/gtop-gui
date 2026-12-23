@@ -20,7 +20,7 @@ This is a major version because of the size of the update. Nothing breaks: hosts
 ### Upgrade notes
 
 - Closing the main window no longer quits GTop while its menu bar icon is shown, or while a watch or job notices are on. To stop it, choose 退出 (Quit) in the menu bar or press ⌘Q.
-- macOS asks for permission to send notifications the first time you start a watch or turn on job notices.
+- macOS asks for permission to send notifications the first time you start a watch or turn on job notices. Notices that come up before you answer are shown as soon as you allow them.
 
 ## 1.1.2 - 2026-12-22
 
@@ -93,7 +93,7 @@ Initial version (untagged): live `nvidia-smi` monitoring of hosts from `~/.ssh/c
 ### 升级注意事项
 
 - 显示菜单栏图标时，或者正在等空闲 GPU、开启了作业通知时，关闭主窗口不再退出 GTop。要退出，请点菜单栏里的「退出」或按 ⌘Q。
-- 第一次点「通知我」或打开作业通知时，macOS 会请求发送通知的权限。
+- 第一次点「通知我」或打开作业通知时，macOS 会请求发送通知的权限。在你回答之前产生的通知，会在允许后马上显示。
 
 ## 1.1.2 - 2026-12-22
 

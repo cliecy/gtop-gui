@@ -300,3 +300,39 @@ struct SlurmJobTracker {
         key.firstIndex(of: "_").map { String(key[..<$0]) }
     }
 }
+
+// MARK: - Delivery
+
+/// Holds notices back until the user has answered the macOS permission prompt. macOS drops anything
+/// sent earlier, and a first watch often finishes while the prompt is still open.
+public struct AlertOutbox: Sendable {
+    public enum Permission: Sendable {
+        case undecided
+        case allowed
+        case denied
+    }
+
+    /// Enough for a prompt nobody answered for a while, without a flood once it is allowed.
+    static let capacity = 10
+
+    private var permission = Permission.undecided
+    private var held: [MonitorAlert] = []
+
+    public init() {}
+
+    /// Returns the notices to send now. Empty when this one has to wait.
+    public mutating func submit(_ alert: MonitorAlert) -> [MonitorAlert] {
+        // After a refusal macOS drops notices itself, unless the user has allowed them in the meantime.
+        guard permission == .undecided else { return [alert] }
+        held = (held + [alert]).suffix(Self.capacity)
+        return []
+    }
+
+    /// Returns the held notices if they may be sent now. A refusal discards them.
+    public mutating func update(_ permission: Permission) -> [MonitorAlert] {
+        self.permission = permission
+        guard permission != .undecided else { return [] }
+        defer { held = [] }
+        return permission == .allowed ? held : []
+    }
+}
